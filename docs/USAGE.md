@@ -240,9 +240,7 @@ Génère les 4 fichiers ci-dessus dans `app/...`, avec :
 - `$casts` déduit des types de colonnes (boolean/integer/float/date/datetime/json)
 - `SoftDeletes` ajouté automatiquement si une colonne `deleted_at` existe
 - **Relations `belongsTo`** générées automatiquement à partir des clés
-  étrangères de la table (exacte sur Laravel 11+ via `Schema::getForeignKeys()` ;
-  devinée depuis le nom de colonne sur Laravel 10, auquel cas la commande
-  affiche un avertissement à vérifier)
+  étrangères de la table (via `Schema::getForeignKeys()`)
 - **`$filters` de la Repository pré-rempli** avec les colonnes scalaires et
   les relations détectées
 - **Règles de validation** déduites du type SQL, de la nullabilité, de la
@@ -508,6 +506,11 @@ de connexion qui porte un `pending_token` d'enrôlement forcé (aucune
 session encore établie). `TwoFactorController::_targetUser()` résout
 l'un ou l'autre automatiquement — aucune route à dupliquer.
 
+Un jeton `intent: "verify"` ne prouve que le mot de passe : il est refusé
+en `401` sur les routes d'enrôlement (`totp/*`, `email/enable`,
+`email/confirm`). Seul `email/request-code` l'accepte, si la méthode email
+est confirmée.
+
 | Route | Rôle |
 |---|---|
 | `POST /auth/2fa/totp/setup` | Génère un secret et une URI `otpauth://` (`{ secret, qr_uri }`), à afficher en QR côté client — Rivet ne génère jamais l'image lui-même |
@@ -515,8 +518,9 @@ l'un ou l'autre automatiquement — aucune route à dupliquer.
 | `POST /auth/2fa/email/enable` | Active la méthode email, envoie un premier code |
 | `POST /auth/2fa/email/confirm` | Confirme avec le code reçu |
 | `POST /auth/2fa/email/request-code` | (Re)envoie un code — utilisé pour vérifier une méthode email déjà confirmée à la connexion |
-| `POST /auth/2fa/verify` | Vérifie un code (`pending_token` + `method` + `code`) et émet le vrai token Sanctum |
-| `GET /auth/2fa/methods` | `{ available, enabled }` pour un écran "mes méthodes de connexion" — `available` vient de `config('two_factor.available_methods')`, `enabled` des méthodes confirmées de l'utilisateur courant. **Exige une authentification Sanctum complète**, comme `DELETE` ci-dessous |
+| `POST /auth/2fa/verify` | Vérifie un code (`pending_token` + `method` + `code`) et émet le vrai token Sanctum. `method` vaut `totp`, `email` ou `recovery` |
+| `POST /auth/2fa/recovery-codes` | Régénère les codes de secours (`password` requis) et renvoie `{ recovery_codes }`. Les anciens codes sont invalidés. **Exige une authentification Sanctum complète** |
+| `GET /auth/2fa/methods` | `{ available, enabled, recovery_codes_remaining }` pour un écran "mes méthodes de connexion" — `available` vient de `config('two_factor.available_methods')`, `enabled` des méthodes confirmées de l'utilisateur courant. **Exige une authentification Sanctum complète**, comme `DELETE` ci-dessous |
 | `DELETE /auth/2fa/{method}` | Désactive une méthode — **exige une authentification Sanctum complète**, jamais accessible via un simple jeton intermédiaire |
 
 `totp/setup` et `email/enable` rejettent avec un `404` toute méthode
@@ -531,6 +535,35 @@ séparée — confirmer la méthode EST la preuve attendue.
 Un jeton intermédiaire est à usage unique : consommé après une
 vérification réussie, il ne peut pas être rejoué.
 
+#### Codes de secours
+
+À la confirmation de la **première** méthode, 10 codes à usage unique
+(`two_factor.recovery_codes`, `TWO_FACTOR_RECOVERY_CODES`) sont générés et
+renvoyés **une seule fois** dans `recovery_codes` : avec le token Sanctum
+en enrôlement forcé, ou dans `{ message, recovery_codes }` en
+self-service. Ensuite, `recovery_codes` vaut `null`. Le client doit les
+afficher et inviter l'utilisateur à les conserver.
+
+- À la connexion, `methods` contient `recovery` tant qu'il reste des codes.
+  `POST /auth/2fa/verify` avec `method: "recovery"` complète la connexion.
+- La casse, les espaces et les tirets sont ignorés à la saisie.
+- Un code utilisé est supprimé, et l'utilisateur est prévenu par email
+  avec le nombre de codes restants.
+- Désactiver la dernière méthode supprime les codes.
+
+#### Réinitialisation par un administrateur
+
+En dernier recours (méthodes et codes perdus), après vérification de
+l'identité de l'utilisateur :
+
+```bash
+php artisan rivet:2fa:reset jdoe
+```
+
+Supprime les méthodes et les codes de secours, et ferme les sessions de
+l'utilisateur. À sa prochaine connexion, il repasse par l'enrôlement si
+`force_enrollment` est actif.
+
 #### Sécurité
 
 - Le secret TOTP est **chiffré en base** (cast `encrypted`, clé
@@ -543,6 +576,12 @@ vérification réussie, il ne peut pas être rejoué.
   resoumis (**anti-rejeu**), même sur une nouvelle connexion.
 - Chaque code faux compte sur le jeton intermédiaire ; au-delà de
   `max_attempts`, le jeton est détruit (**anti force brute**).
+- Les codes de secours ne sont stockés qu'**hachés** (SHA-256) ; leur
+  consommation est atomique.
+- **Limitation de débit** (réponse `429`) : `POST /auth/login` par login
+  et par IP (`auth.login_throttle`, 5/min par défaut), et `/auth/2fa/*`
+  par utilisateur, quel que soit le jeton intermédiaire
+  (`two_factor.throttle`, 10/min par défaut).
 - Avec `force_enrollment` actif (et un utilisateur non exempté),
   `DELETE /auth/2fa/{method}` refuse en `422` de retirer la **dernière**
   méthode confirmée : il faut d'abord en activer une autre.
@@ -575,7 +614,7 @@ planifier dans l'application (voir aussi
 [`docs/INTEGRATION.md`](INTEGRATION.md#la-purge-des-tokens-expirés)).
 Ce code va dans **l'application** qui installe Rivet, pas dans Rivet.
 
-Laravel 11+, dans `routes/console.php` :
+Dans `routes/console.php` :
 
 ```php
 use Illuminate\Support\Facades\Schedule;
@@ -584,18 +623,6 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('model:prune', [
     '--model' => [ \Rivet\Data\Models\Token::class ]
 ])->daily();
-```
-
-Laravel 10, dans la méthode `schedule()` de `app/Console/Kernel.php` :
-
-```php
-protected function schedule(Schedule $schedule): void
-{
-    // Purge quotidienne des tokens de mot de passe expirés
-    $schedule->command('model:prune', [
-        '--model' => [ \Rivet\Data\Models\Token::class ]
-    ])->daily();
-}
 ```
 
 La tâche ne tourne que si le planificateur Laravel est lancé chaque
@@ -789,9 +816,7 @@ Rivet :
 ```
 
 Si le fichier n'existe pas encore dans le projet :
-`php artisan config:publish cors` (Laravel 11+) — sur une version plus
-ancienne, le fichier est déjà présent par défaut dans le squelette
-Laravel. Voir [`docs/INTEGRATION.md`](INTEGRATION.md) pour l'exemple complet.
+`php artisan config:publish cors`. Voir [`docs/INTEGRATION.md`](INTEGRATION.md) pour l'exemple complet.
 
 ### Authentification
 

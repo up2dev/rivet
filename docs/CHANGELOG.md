@@ -1,5 +1,58 @@
 # Changelog
 
+## v3.0.0
+
+### Breaking
+
+- Requires PHP 8.3+ and Laravel 12 or 13 (`laravel/sanctum` ^4.0).
+  Laravel 10 and 11 no longer receive security fixes. Update the host
+  application first, then require `up2dev/rivet:^3.0`.
+
+### Upgrade notes
+
+- Run `php artisan migrate` (new table `user_two_factor_recovery_codes`).
+- Frontend: handle `429` on login and `/auth/2fa/*`.
+- Frontend: `POST /auth/2fa/totp/confirm` and `POST /auth/2fa/email/confirm`
+  in self-service now return `{ message, recovery_codes }` instead of a
+  message string.
+
+### Security
+
+- **Second factor bypass**: a pending `verify` token (password only) was
+  accepted by the enrollment routes. With it, a new TOTP method could be
+  set up and confirmed, then used to complete login. Enrollment routes
+  now only accept a pending `enroll` token.
+- **Code guessing**: the attempt limit was per pending token, and a new
+  one could be obtained by logging in again. The 2FA routes are now
+  limited per user.
+
+### Added
+
+- Recovery codes: generated on the first confirmed method, accepted by
+  `POST /auth/2fa/verify` with `method: "recovery"`, regenerated with
+  `POST /auth/2fa/recovery-codes` (password required). Stored hashed,
+  single use, email alert on use.
+- `two_factor.recovery_codes` (`TWO_FACTOR_RECOVERY_CODES`, default `10`).
+- `php artisan rivet:2fa:reset {login}`: removes a user's methods and
+  recovery codes, and closes their sessions.
+- `GET /auth/2fa/methods` returns `recovery_codes_remaining`.
+- Rate limiting: `POST /auth/login` per login and IP
+  (`auth.login_throttle`, `AUTH_LOGIN_THROTTLE`, default `5`/min) and
+  `/auth/2fa/*` per user (`two_factor.throttle`, `TWO_FACTOR_THROTTLE`,
+  default `10`/min). Uses the default cache store.
+
+### Fixed
+
+- `CRONTaskValidator` and `DBVersionValidator` started with a blank line
+  before `<?php`: fatal error as soon as they were loaded.
+- `UserFactory` set `$model` from `config()`, which PHP forbids in a
+  property: fatal error on load. Now `modelName()`.
+
+### Removed
+
+- Laravel 10/11 specific code (Sanctum `ignoreMigrations()` guard) and
+  documentation variants.
+
 ## v2.0.1
 
 ### Documentation

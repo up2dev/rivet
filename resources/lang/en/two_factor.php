@@ -7,5 +7,7 @@ return [
     'code_sent' => 'A verification code has been sent.',
     'confirmed' => 'Two-factor method confirmed.',
     'disabled' => 'Two-factor method disabled.',
-    'last_method' => 'Two-factor authentication is mandatory: enable another method before disabling this one.'
+    'last_method' => 'Two-factor authentication is mandatory: enable another method before disabling this one.',
+    'invalid_password' => 'Invalid password.',
+    'no_method' => 'Enable a two-factor method first.'
 ];

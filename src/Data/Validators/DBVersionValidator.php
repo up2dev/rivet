@@ -1,4 +1,3 @@
-
 <?php
 /**
  * DBVersionValidator class file

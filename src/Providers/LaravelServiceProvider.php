@@ -13,6 +13,9 @@ namespace Rivet\Providers;
 // use Rivet\Http\Middleware\DataCheck;
 use Rivet\Http\Middleware\DataValidate;
 use Rivet\Http\Middleware\QueryStringToConfig;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request as HttpRequest;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Request;
@@ -28,6 +31,7 @@ use Rivet\Commands\Permissions;
 use Rivet\Commands\DefaultRole;
 use Rivet\Commands\RightsManagement;
 use Rivet\Console\Commands\MakeCrudCommand;
+use Rivet\Console\Commands\ResetTwoFactorCommand;
 
 /**
  * LaravelServiceProvider
@@ -130,7 +134,8 @@ class LaravelServiceProvider extends ServiceProvider
             // Permissions::class,
             // DefaultRole::class,
             RightsManagement::class,
-            MakeCrudCommand::class
+            MakeCrudCommand::class,
+            ResetTwoFactorCommand::class
         ]);
 
         // $this->publishes([
@@ -144,27 +149,25 @@ class LaravelServiceProvider extends ServiceProvider
         Route::aliasMiddleware('rivet.auth', Authenticate::class);
         Route::aliasMiddleware('resolvePendingTwoFactor', ResolvePendingTwoFactorToken::class);
 
+        // Login: per login and IP. Two-factor: per user (pending token or
+        // session), so new pending tokens do not reset the count.
+        RateLimiter::for('rivet.login', fn (HttpRequest $request) => Limit::perMinute(
+            (int) config('auth.login_throttle', 5)
+        )->by('login|'.Str::lower((string) $request->input('login')).'|'.$request->ip()));
+
+        RateLimiter::for('rivet.2fa', function (HttpRequest $request) {
+            $user = $request->attributes->get('two_factor_pending_user')
+                ?? $request->user('sanctum');
+
+            return Limit::perMinute((int) config('two_factor.throttle', 10))
+                ->by('2fa|'.($user?->id ?? $request->ip()));
+        });
+
         Route::middleware('api')->namespace(
             'Rivet\\Http\\Controllers'
         )->prefix('api')->group(
             realpath(__DIR__.'/../../routes/api.php')
         );
-
-        // Pre-existing bug, surfaced by running the new test suite:
-        // composer.json has no upper bound on laravel/sanctum ('>=3'),
-        // so a fresh `composer install` today pulls whatever the
-        // latest Sanctum is - which has removed ignoreMigrations() in
-        // some versions still compatible with Laravel <12. Guarding
-        // with method_exists() keeps this working across Sanctum
-        // versions without having to pin one (which could have other
-        // knock-on effects on Laravel 10/11/12 compatibility that
-        // can't be verified without actually running composer).
-        if (
-            intval(Str::before(app()->version(), '.')) < 12 &&
-            method_exists(Sanctum::class, 'ignoreMigrations')
-        ) {
-            Sanctum::ignoreMigrations();
-        }
 
         Sanctum::usePersonalAccessTokenModel(AccessToken::class);
 

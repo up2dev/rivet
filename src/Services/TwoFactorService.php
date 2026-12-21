@@ -287,4 +287,77 @@ class TwoFactorService
     {
         return app(AccessTokenService::class)->issue($user, $request);
     }
+
+    /**
+     * Replace the user's recovery codes with a new set. The plain codes
+     * are returned once and never stored.
+     *
+     * @param User $user The user to generate codes for
+     *
+     * @return array<int, string>
+     */
+    public function generateRecoveryCodes(User $user): array
+    {
+        $codes = [];
+
+        for ($i = 0; $i < (int) config('two_factor.recovery_codes', 10); $i++) {
+            $raw = Str::lower(Str::random(10));
+            $codes[] = substr($raw, 0, 5).'-'.substr($raw, 5);
+        }
+
+        $user->twoFactorRecoveryCodes()->delete();
+        $user->twoFactorRecoveryCodes()->createMany(array_map(
+            fn ($code) => [ 'code_hash' => $this->_hashRecoveryCode($code) ],
+            $codes
+        ));
+
+        return $codes;
+    }
+
+    /**
+     * Consume a recovery code. The delete is the check, so a code can
+     * only be used once, even under concurrent requests.
+     *
+     * @param User   $user The user submitting the code
+     * @param string $code The submitted code
+     *
+     * @return bool
+     */
+    public function useRecoveryCode(User $user, string $code): bool
+    {
+        if (trim($code) === '') {
+            return false;
+        }
+
+        return $user->twoFactorRecoveryCodes()
+            ->where('code_hash', $this->_hashRecoveryCode($code))
+            ->delete() === 1;
+    }
+
+    /**
+     * Remove every two-factor method and recovery code of a user, and
+     * close their sessions. Next login follows the enrollment rules.
+     *
+     * @param User $user The user to reset
+     *
+     * @return void
+     */
+    public function reset(User $user): void
+    {
+        $user->twoFactorMethods()->delete();
+        $user->twoFactorRecoveryCodes()->delete();
+        $user->tokens()->delete();
+    }
+
+    /**
+     * Hash a recovery code, ignoring case, spaces and dashes.
+     *
+     * @param string $code The plain code
+     *
+     * @return string
+     */
+    private function _hashRecoveryCode(string $code): string
+    {
+        return hash('sha256', Str::lower(preg_replace('/[\s-]/', '', $code)));
+    }
 }

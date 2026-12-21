@@ -77,7 +77,7 @@ planifier sa purge.
 
 Ce code va dans **l'application** qui installe Rivet, pas dans Rivet.
 
-Laravel 11+, dans `routes/console.php` :
+Dans `routes/console.php` :
 
 ```php
 use Illuminate\Support\Facades\Schedule;
@@ -86,18 +86,6 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('model:prune', [
     '--model' => [ \Rivet\Data\Models\Token::class ]
 ])->daily();
-```
-
-Laravel 10, dans la méthode `schedule()` de `app/Console/Kernel.php` :
-
-```php
-protected function schedule(Schedule $schedule): void
-{
-    // Purge quotidienne des tokens de mot de passe expirés
-    $schedule->command('model:prune', [
-        '--model' => [ \Rivet\Data\Models\Token::class ]
-    ])->daily();
-}
 ```
 
 La tâche ne tourne que si le planificateur Laravel est lancé chaque
@@ -198,7 +186,7 @@ Ce que fait cette commande :
 
 - `grep -rlw "lpfauth" …` cherche récursivement (`-r`) le mot exact
   (`-w`) dans les dossiers où l'alias apparaît d'habitude — routes,
-  code, `bootstrap/app.php` (Laravel 11+), config, tests — et n'affiche
+  code, `bootstrap/app.php`, config, tests — et n'affiche
   que la liste des fichiers concernés (`-l`). `2>/dev/null` masque
   l'erreur si un de ces dossiers n'existe pas.
 - `xargs -r sed -i …` remplace l'alias directement dans chacun de ces

@@ -112,4 +112,27 @@ return [
     |
     */
     'email_code_ttl' => env('TWO_FACTOR_EMAIL_CODE_TTL', 10),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Recovery codes
+    |--------------------------------------------------------------------------
+    |
+    | Number of single-use recovery codes generated when the user confirms
+    | a first method, or regenerates them.
+    |
+    */
+    'recovery_codes' => env('TWO_FACTOR_RECOVERY_CODES', 10),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Throttle
+    |--------------------------------------------------------------------------
+    |
+    | Requests per minute allowed on /api/auth/2fa/* for one user, whatever
+    | the pending token used. Beyond it, the routes answer 429. Together
+    | with max_attempts, this makes guessing a code impractical.
+    |
+    */
+    'throttle' => env('TWO_FACTOR_THROTTLE', 10),
 ];

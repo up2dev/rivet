@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM composer:2 AS composer
 
-FROM php:8.2-cli-bookworm
+FROM php:8.4-cli-bookworm
 
 # Extensions needed by Laravel/Testbench + an in-memory SQLite test DB.
 # mbstring/pdo_sqlite/bcmath are NOT compiled in by default on this base

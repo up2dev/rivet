@@ -136,6 +136,16 @@ class User extends BaseAuthModel
     }
 
     /**
+     * Get the User's unused two-factor recovery codes.
+     *
+     * @return HasMany
+     */
+    public function twoFactorRecoveryCodes(): HasMany
+    {
+        return $this->hasMany(TwoFactorRecoveryCode::class);
+    }
+
+    /**
      * -------------------------------------------------------------------------
      * Mutators
      * -------------------------------------------------------------------------

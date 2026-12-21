@@ -62,9 +62,13 @@ class TwoFactorLoginChallenger implements LoginChallenger
         $confirmed = $user->twoFactorMethods()->whereNotNull('confirmed_at')->get();
 
         if ($confirmed->isNotEmpty()) {
-            return $this->pendingResponse(
-                $user, 'verify', $confirmed->pluck('method')->all()
-            );
+            $methods = $confirmed->pluck('method')->all();
+
+            if ($user->twoFactorRecoveryCodes()->exists()) {
+                $methods[] = 'recovery';
+            }
+
+            return $this->pendingResponse($user, 'verify', $methods);
         }
 
         if (config('two_factor.force_enrollment')) {

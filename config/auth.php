@@ -197,4 +197,16 @@ return [
 
     'pwd_reset_revokes_sessions' => env('PWD_RESET_REVOKES_SESSIONS', true),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Login throttle
+    |--------------------------------------------------------------------------
+    |
+    | Login attempts allowed per minute for one login from one IP. Beyond
+    | it, POST /api/auth/login answers 429.
+    |
+    */
+
+    'login_throttle' => env('AUTH_LOGIN_THROTTLE', 5),
+
 ];

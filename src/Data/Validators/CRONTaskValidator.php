@@ -1,4 +1,3 @@
-
 <?php
 /**
  * CRONTaskValidator class file

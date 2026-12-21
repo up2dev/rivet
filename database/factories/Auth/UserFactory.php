@@ -22,7 +22,15 @@ use Illuminate\Support\Str;
  */
 class UserFactory extends Factory
 {
-    protected $model = config('crud.user_model');
+    /**
+     * The model built by this factory: the host application's user model.
+     *
+     * @return string
+     */
+    public function modelName(): string
+    {
+        return config('crud.user_model');
+    }
 
     /**
      * Define the model's default state.

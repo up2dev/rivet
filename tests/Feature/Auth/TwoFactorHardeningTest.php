@@ -273,4 +273,52 @@ class TwoFactorHardeningTest extends TestCase
 
         $this->assertSame(0, $user->tokens()->where('name', 'expired')->count());
     }
+
+    /**
+     * Login answers 429 beyond auth.login_throttle attempts per minute.
+     *
+     * @return void
+     */
+    public function testLoginIsThrottled(): void
+    {
+        config([ 'auth.login_throttle' => 2 ]);
+        $this->_createUser();
+
+        for ($i = 0; $i < 2; $i++) {
+            $this->postJson('/api/auth/login', [
+                'login' => 'jdoe', 'password' => 'wrong'
+            ])->assertStatus(400);
+        }
+
+        $this->postJson('/api/auth/login', [
+            'login' => 'jdoe', 'password' => 'Passw0rd!'
+        ])->assertStatus(429);
+    }
+
+    /**
+     * The 2FA routes count per user: a new pending token does not reset
+     * the limit.
+     *
+     * @return void
+     */
+    public function testTwoFactorRoutesAreThrottledPerUser(): void
+    {
+        config([ 'two_factor.throttle' => 2 ]);
+        $user = $this->_createUser();
+        $this->_confirmTotp($user);
+
+        for ($i = 0; $i < 2; $i++) {
+            $this->postJson('/api/auth/2fa/verify', [
+                'pending_token' => $this->_pendingToken(),
+                'method'        => 'totp',
+                'code'          => '000000'
+            ])->assertStatus(400);
+        }
+
+        $this->postJson('/api/auth/2fa/verify', [
+            'pending_token' => $this->_pendingToken(),
+            'method'        => 'totp',
+            'code'          => '000000'
+        ])->assertStatus(429);
+    }
 }

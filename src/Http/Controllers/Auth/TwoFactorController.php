@@ -12,6 +12,7 @@ namespace Rivet\Http\Controllers\Auth;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Rivet\Data\Models\Auth\TwoFactorMethod;
 use Rivet\Data\Models\Auth\User;
@@ -213,9 +214,16 @@ class TwoFactorController extends BaseController
      */
     public function requestEmailCode(Request $request): JsonResponse
     {
-        $user = $this->_targetUser($request);
+        $user = $this->_targetUser($request, true);
 
         if (is_null($user)) {
+            return $this->_unauthorized();
+        }
+
+        if (
+            $request->attributes->get('two_factor_pending_intent') === 'verify' &&
+            !$this->_hasConfirmed($user, 'email')
+        ) {
             return $this->_unauthorized();
         }
 
@@ -250,25 +258,65 @@ class TwoFactorController extends BaseController
         $method = (string) $request->input('method');
         $code = (string) $request->input('code');
 
-        if (is_null($user) || !$this->_hasConfirmed($user, $method)) {
+        if (
+            is_null($user) ||
+            ($method !== 'recovery' && !$this->_hasConfirmed($user, $method))
+        ) {
             return $this->_invalidCode($request);
         }
 
         $valid = match ($method) {
-            'totp'  => $this->service->verifyTotp(
+            'totp'     => $this->service->verifyTotp(
                 $user->twoFactorMethods()->where('method', 'totp')->first()->secret,
                 $code, $user
             ),
-            'email' => $this->service->verifyEmailCode($user, $code),
-            default => false
+            'email'    => $this->service->verifyEmailCode($user, $code),
+            'recovery' => $this->service->useRecoveryCode($user, $code),
+            default    => false
         };
 
         if (!$valid) {
             return $this->_invalidCode($request);
         }
 
+        if ($method === 'recovery') {
+            $this->_sendRecoveryUsedAlert($user);
+        }
+
         $this->service->invalidatePendingToken($request->input('pending_token'));
         $this->setResponse($this->service->issueToken($user, $request));
+
+        return $this->response->format();
+    }
+
+    /**
+     * POST /auth/2fa/recovery-codes - replace the user's recovery codes
+     * with a new set. Requires full authentication and the password, so
+     * a stolen session token alone cannot obtain new codes.
+     *
+     * @param Request $request The request
+     *
+     * @return JsonResponse
+     */
+    public function regenerateRecoveryCodes(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        if (!Hash::check((string) $request->input('password'), $user->password)) {
+            $this->setResponse(trans('rivet::two_factor.invalid_password'), 400);
+
+            return $this->response->format();
+        }
+
+        if (!$user->twoFactorMethods()->whereNotNull('confirmed_at')->exists()) {
+            $this->setResponse(trans('rivet::two_factor.no_method'), 422);
+
+            return $this->response->format();
+        }
+
+        $this->setResponse([
+            'recovery_codes' => $this->service->generateRecoveryCodes($user)
+        ]);
 
         return $this->response->format();
     }
@@ -289,7 +337,9 @@ class TwoFactorController extends BaseController
         $this->setResponse([
             'available' => config('two_factor.available_methods'),
             'enabled'   => $request->user()->twoFactorMethods()
-                ->whereNotNull('confirmed_at')->pluck('method')->all()
+                ->whereNotNull('confirmed_at')->pluck('method')->all(),
+            'recovery_codes_remaining' => $request->user()
+                ->twoFactorRecoveryCodes()->count()
         ]);
 
         return $this->response->format();
@@ -314,7 +364,13 @@ class TwoFactorController extends BaseController
             return $this->response->format();
         }
 
-        $request->user()->twoFactorMethods()->where('method', $method)->delete();
+        $user = $request->user();
+        $user->twoFactorMethods()->where('method', $method)->delete();
+
+        // Recovery codes only make sense while a method is active.
+        if (!$user->twoFactorMethods()->whereNotNull('confirmed_at')->exists()) {
+            $user->twoFactorRecoveryCodes()->delete();
+        }
 
         $this->setResponse(trans('rivet::two_factor.disabled'));
 
@@ -328,14 +384,25 @@ class TwoFactorController extends BaseController
      * normally-authenticated user (self-service enrollment from
      * account settings).
      *
-     * @param Request $request The request
+     * A pending 'verify' token only proves the password: it is refused
+     * unless $allow_verify is set, otherwise it could enroll a new
+     * method and bypass the second factor.
+     *
+     * @param Request $request      The request
+     * @param bool    $allow_verify Accept a pending 'verify' token
      *
      * @return User|null
      */
-    private function _targetUser(Request $request): ?User
+    private function _targetUser(Request $request, bool $allow_verify = false): ?User
     {
         if ($request->attributes->has('two_factor_pending_user')) {
-            return $request->attributes->get('two_factor_pending_user');
+            $intent = $request->attributes->get('two_factor_pending_intent');
+
+            if ($intent === 'enroll' || ($allow_verify && $intent === 'verify')) {
+                return $request->attributes->get('two_factor_pending_user');
+            }
+
+            return null;
         }
 
         // These routes deliberately run without 'rivet.auth:sanctum' (see the
@@ -398,12 +465,32 @@ class TwoFactorController extends BaseController
     }
 
     /**
+     * Warn the user that a recovery code has just been used.
+     *
+     * @param User $user The recipient
+     *
+     * @return void
+     */
+    private function _sendRecoveryUsedAlert(User $user): void
+    {
+        Mail::send(new BaseMail('rivet::emails.auth.two_factor_recovery_used', [
+            'user'         => $user,
+            'remaining'    => $user->twoFactorRecoveryCodes()->count(),
+            'to_addresses' => [ [ 'email' => $user->email, 'name' => $user->login ] ],
+            'subject'      => trans('rivet::mail.subject_two_factor_recovery_used')
+        ]));
+    }
+
+    /**
      * After a method is confirmed: if this was reached via a
      * pending-enroll token, enrollment is now complete, so a real
      * Sanctum token is issued immediately - the whole point of forced
      * enrollment is that confirming a method IS the proof needed to
      * finish logging in. Self-service enrollment (already fully
      * authenticated) has nothing further to do.
+     *
+     * On the user's first confirmed method, recovery codes are generated
+     * and returned once in 'recovery_codes' (null otherwise).
      *
      * @param Request $request The request
      * @param User    $user    The user who just confirmed a method
@@ -412,15 +499,24 @@ class TwoFactorController extends BaseController
      */
     private function _completeIfEnrolling(Request $request, User $user): JsonResponse
     {
+        $codes = $user->twoFactorRecoveryCodes()->exists()?
+            null: $this->service->generateRecoveryCodes($user);
+
         if (
             $request->attributes->get('two_factor_pending_intent') === 'enroll'
         ) {
             $this->service->invalidatePendingToken(
                 $request->attributes->get('two_factor_pending_token')
             );
-            $this->setResponse($this->service->issueToken($user, $request));
+            $this->setResponse(
+                $this->service->issueToken($user, $request) +
+                [ 'recovery_codes' => $codes ]
+            );
         } else {
-            $this->setResponse(trans('rivet::two_factor.confirmed'));
+            $this->setResponse([
+                'message'        => trans('rivet::two_factor.confirmed'),
+                'recovery_codes' => $codes
+            ]);
         }
 
         return $this->response->format();

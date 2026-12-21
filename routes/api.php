@@ -40,7 +40,8 @@ Route::prefix('auth')->namespace('Auth')->middleware(
     Route::controller('AuthController')->middleware(
         'dataValidation:auth.auth,rivet'
     )->group(function () {
-        Route::withoutMiddleware('rivet.auth:sanctum')->post('login', 'login');
+        Route::withoutMiddleware('rivet.auth:sanctum')
+            ->middleware('throttle:rivet.login')->post('login', 'login');
         Route::get('refresh', 'refresh');
         Route::get('logout', 'logout');
     });
@@ -68,7 +69,7 @@ Route::prefix('auth')->namespace('Auth')->middleware(
     });
 
     Route::prefix('2fa')->controller('TwoFactorController')->middleware(
-        'resolvePendingTwoFactor'
+        [ 'resolvePendingTwoFactor', 'throttle:rivet.2fa' ]
     )->group(function () {
         Route::withoutMiddleware('rivet.auth:sanctum')->post('totp/setup', 'setup');
         Route::withoutMiddleware('rivet.auth:sanctum')->post('totp/confirm', 'confirmTotp');
@@ -79,6 +80,7 @@ Route::prefix('auth')->namespace('Auth')->middleware(
         );
         Route::withoutMiddleware('rivet.auth:sanctum')->post('verify', 'verify');
         Route::get('methods', 'methods');
+        Route::post('recovery-codes', 'regenerateRecoveryCodes');
         Route::delete('{method}', 'disable');
     });
 

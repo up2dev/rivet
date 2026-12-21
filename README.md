@@ -5,6 +5,8 @@ configuration** : un CRUD complet (Modèle, Repository, Contrôleur,
 Validator) suit toujours la même correspondance de noms, et le framework
 résout et branche tout automatiquement à partir de là.
 
+Prérequis : PHP 8.3+, Laravel 12 ou 13.
+
 ```bash
 composer require up2dev/rivet
 php artisan migrate
