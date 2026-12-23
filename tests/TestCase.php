@@ -1,131 +1,59 @@
 <?php
-/**
- * TestCase class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests;
 
-use Rivet\Providers\LaravelServiceProvider;
-use Rivet\Providers\EventServiceProvider;
+use Illuminate\Support\Facades\Mail;
+use Laravel\Sanctum\SanctumServiceProvider;
 use Orchestra\Testbench\TestCase as BaseTestCase;
+use Rivet\Data\Models\Auth\User;
+use Rivet\Providers\EventServiceProvider;
+use Rivet\Providers\LaravelServiceProvider;
 
 /**
- * TestCase
- *
- * Boots a minimal real Laravel app (via Orchestra Testbench) with
- * Rivet's own providers registered - so tests exercise
- * the actual routes/middleware/migrations shipped by the package, on
- * an in-memory SQLite database, not a hand-rolled fake.
- *
- * @category Test
- * @package  Rivet\Tests
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Boots a Laravel application with Rivet's providers, routes and migrations, on
+ * an in-memory SQLite database.
  */
 abstract class TestCase extends BaseTestCase
 {
-    /**
-     * Register the package's own providers, exactly as a consuming app's
-     * composer.json would via 'extra.laravel.providers'.
-     *
-     * @param \Illuminate\Foundation\Application $app The application
-     *
-     * @return array
-     */
     protected function getPackageProviders($app): array
     {
         return [
-            // Registered explicitly: package auto-discovery alone
-            // doesn't register Sanctum's driver in this isolated
-            // Testbench setup.
-            \Laravel\Sanctum\SanctumServiceProvider::class,
+            SanctumServiceProvider::class,
             LaravelServiceProvider::class,
             EventServiceProvider::class,
         ];
     }
 
-    /**
-     * Force an in-memory SQLite connection for tests, regardless of
-     * whatever .env a developer has locally.
-     *
-     * @param \Illuminate\Foundation\Application $app The application
-     *
-     * @return void
-     */
     protected function defineEnvironment($app): void
     {
-        // Creating a User with no email_verified_at triggers a
-        // validation email via a model event, which builds this
-        // Address in its constructor even under Mail::fake().
-        $app['config']->set('mail.from.address', 'test@example.test');
-        $app['config']->set('mail.from.name', 'Rivet Test');
-
-        $app['config']->set('database.default', 'testing');
-        $app['config']->set('database.connections.testing', [
-            'driver'   => 'sqlite',
-            'database' => ':memory:',
-            'prefix'   => ''
-        ]);
-
-        // Sanctum's guard needs an explicit key in testing envs.
-        $app['config']->set('app.key', 'base64:'.base64_encode(
-            random_bytes(32)
-        ));
-
-        // This package's own config/auth.php ships only a 'web' guard
-        // - defining 'sanctum' is left to the consuming application,
-        // per Laravel Sanctum's own install instructions.
-        $app['config']->set('auth.guards.sanctum', [
-            'driver'   => 'sanctum',
-            'provider' => null
+        $app['config']->set([
+            'app.key' => 'base64:'.base64_encode(random_bytes(32)),
+            'mail.from' => ['address' => 'test@example.test', 'name' => 'Rivet Test'],
+            'database.default' => 'testing',
+            'database.connections.testing' => [
+                'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '',
+            ],
         ]);
     }
 
-    /**
-     * Migrate the package's own tables (users, tokens, roles, ...) plus
-     * any test-only fixture tables (see tests/Fixtures/Migrations).
-     *
-     * @return void
-     */
     protected function defineDatabaseMigrations(): void
     {
-        // Loaded explicitly rather than relying on the package
-        // provider's own migration registration timing.
-        $this->loadMigrationsFrom($this->realMigrationsPathWithoutMongo());
+        $this->loadMigrationsFrom(__DIR__.'/../database/migrations');
         $this->loadMigrationsFrom(__DIR__.'/Fixtures/Migrations');
     }
 
     /**
-     * Rivet's own migrations minus the 'logs' table, which lives
-     * on a dedicated MongoDB connection this test environment doesn't
-     * configure.
-     *
-     * @return string Path to a filtered copy of the migrations folder
+     * Create a verified user, without sending any email.
      */
-    private function realMigrationsPathWithoutMongo(): string
+    protected function createUser(string $login = 'jdoe', string $password = 'Passw0rd!'): User
     {
-        $source = realpath(__DIR__.'/../database/migrations');
-        $target = sys_get_temp_dir().'/rivet-test-migrations';
+        Mail::fake();
 
-        if (!is_dir($target)) {
-            mkdir($target, 0777, true);
-        }
-
-        // Drop stale copies (renamed/removed migrations).
-        array_map('unlink', glob("{$target}/*.php"));
-
-        foreach (glob("{$source}/*.php") as $file) {
-            if (str_contains($file, 'create_logs_table')) {
-                continue;
-            }
-
-            copy($file, $target.'/'.basename($file));
-        }
-
-        return $target;
+        return User::create([
+            'login' => $login,
+            'email' => "{$login}@example.test",
+            'email_verified_at' => now(),
+            'password' => $password,
+        ]);
     }
 }

@@ -1,55 +1,61 @@
 <?php
-/**
- * QueryContext class file
- *
- * PHP Version 8.1
- *
- * @category Data
- * @package  Rivet\Data
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data;
 
+use Illuminate\Database\Eloquent\Model;
+use Rivet\Exceptions\InvalidQueryFilterException;
+use Rivet\Support\ModelRelations;
+
 /**
- * Request-scoped filter/sort/relation state, built fresh by
- * QueryStringToConfig on every request and attached to that request's
- * attributes. Replaces reading global config('query.*') state
- * directly from CRUD, which could otherwise leak between requests
- * sharing a repository instance (e.g. a cached Route controller) or
- * under a persistent-worker deployment.
- *
- * @category Data
- * @package  Rivet\Data
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Filters, sort and relations asked by the current request, parsed by
+ * QueryStringToConfig and read by the repositories.
  */
 class QueryContext
 {
     /**
-     * Parsed filter conditions (BuildsFilterConditions' nested shape).
-     *
-     * @var array
+     * @var array<int, array{bitwise: string, target?: string, operator?: string, value?: string, conditions?: array}>
      */
     public array $conditions = [];
 
     /**
-     * Parsed sort orders (SortsQuery's shape:
-     * [['attribute' => [...], 'order' => 'asc'|'desc'], ...]).
-     *
-     * @var array
+     * @var array<int, array{attribute: string[], order: string}>
      */
     public array $orderBy = [];
 
     /**
-     * Eager-load relation names for Eloquent's with().
-     *
-     * @var array
+     * @var string[]
      */
     public array $relations = [];
 
-    /**
-     * Whether the query should be DISTINCT.
-     *
-     * @var bool
-     */
     public bool $distinct = false;
+
+    /**
+     * The current request's context, empty outside of an API request.
+     */
+    public static function current(): self
+    {
+        $context = app()->bound('request')
+            ? request()->attributes->get('query_context')
+            : null;
+
+        return $context ?? new self;
+    }
+
+    /**
+     * The relations to load on a model.
+     *
+     * @return string[]
+     *
+     * @throws InvalidQueryFilterException If a name is not a relation of the model
+     */
+    public function relationsFor(Model $model): array
+    {
+        foreach ($this->relations as $relation) {
+            if (! ModelRelations::pathExists($model, $relation)) {
+                throw InvalidQueryFilterException::unknownRelation($relation);
+            }
+        }
+
+        return $this->relations;
+    }
 }

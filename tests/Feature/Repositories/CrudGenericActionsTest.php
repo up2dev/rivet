@@ -1,90 +1,51 @@
 <?php
-/**
- * CrudGenericActionsTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Repositories
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Repositories;
 
-use Rivet\Tests\TestCase;
 use Rivet\Tests\Fixtures\Http\Controllers\WidgetController;
 use Rivet\Tests\Fixtures\Models\Widget;
-use Illuminate\Routing\Router;
+use Rivet\Tests\TestCase;
 
 /**
- * Exercises BaseController's generic CRUD actions
- * (list/show/add/massAdd/edit/massEdit/remove/massRemove) over a real
- * HTTP request, using a fixture route table scoped to this test class.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Repositories
- * @license  https://opensource.org/licenses/MIT MIT License
+ * The eight actions of BaseController, over HTTP.
  */
 class CrudGenericActionsTest extends TestCase
 {
-    /**
-     * Fixture-only routes, scoped to this test class.
-     *
-     * @param Router $router The router
-     *
-     * @return void
-     */
     protected function defineRoutes($router): void
     {
-        // Wrapped in the 'api' middleware group: that's where the real
-        // package provider pushes QueryStringToConfig
-        // (Route::pushMiddlewareToGroup('api', ...) in
-        // LaravelServiceProvider::boot()) - routes defined outside it
-        // never get ?filters=/?sort= parsed into config('query.*') at
-        // all, which is what made the filter test below see
-        // unfiltered results the first time round.
         $router->middleware('api')->group(function ($router) {
-            $router->get('widgets', [ WidgetController::class, 'list' ]);
-            // Registered for QUERY too (RFC 10008, June 2026) alongside
-            // the existing GET route - Route::query() isn't shipped as
-            // a dedicated helper yet, but Route::match() registers it
-            // exactly the same way.
+            $router->get('widgets', [WidgetController::class, 'list']);
             $router->match(
-                [ 'QUERY' ], 'widgets', [ WidgetController::class, 'list' ]
+                ['QUERY'], 'widgets', [WidgetController::class, 'list']
             );
-            $router->get('widgets/{uid}', [ WidgetController::class, 'show' ])
+            $router->get('widgets/{uid}', [WidgetController::class, 'show'])
                 ->where('uid', '[0-9]+');
-            $router->post('widgets', [ WidgetController::class, 'add' ]);
-            $router->post('widgets/mass', [ WidgetController::class, 'massAdd' ]);
-            $router->put('widgets/{uid}', [ WidgetController::class, 'edit' ])
+            $router->post('widgets', [WidgetController::class, 'add']);
+            $router->post('widgets/mass', [WidgetController::class, 'massAdd']);
+            $router->put('widgets/{uid}', [WidgetController::class, 'edit'])
                 ->where('uid', '[0-9]+');
-            $router->put('widgets', [ WidgetController::class, 'massEdit' ]);
-            $router->delete('widgets/{uid}', [ WidgetController::class, 'remove' ])
+            $router->put('widgets', [WidgetController::class, 'massEdit']);
+            $router->delete('widgets/{uid}', [WidgetController::class, 'remove'])
                 ->where('uid', '[0-9]+');
-            $router->delete('widgets', [ WidgetController::class, 'massRemove' ]);
+            $router->delete('widgets', [WidgetController::class, 'massRemove']);
         });
     }
 
-    /**
-     * @return void
-     */
-    public function testAddCreatesARecordViaFormPost(): void
+    public function test_add_creates_a_record_via_form_post(): void
     {
         $response = $this->post(
-            'widgets', [ 'name' => 'First widget' ],
-            [ 'Accept' => 'application/json' ]
+            'widgets', ['name' => 'First widget'],
+            ['Accept' => 'application/json']
         );
 
         $response->assertStatus(201);
-        $this->assertDatabaseHas('widgets', [ 'name' => 'First widget' ]);
+        $this->assertDatabaseHas('widgets', ['name' => 'First widget']);
     }
 
-    /**
-     * @return void
-     */
-    public function testListReturnsAllRecords(): void
+    public function test_list_returns_all_records(): void
     {
-        Widget::create([ 'name' => 'Alpha' ]);
-        Widget::create([ 'name' => 'Beta' ]);
+        Widget::create(['name' => 'Alpha']);
+        Widget::create(['name' => 'Beta']);
 
         $response = $this->getJson('widgets');
 
@@ -92,12 +53,9 @@ class CrudGenericActionsTest extends TestCase
         $response->assertJsonCount(2, 'data');
     }
 
-    /**
-     * @return void
-     */
-    public function testShowReturnsASingleExistingRecord(): void
+    public function test_show_returns_a_single_existing_record(): void
     {
-        $widget = Widget::create([ 'name' => 'Gamma' ]);
+        $widget = Widget::create(['name' => 'Gamma']);
 
         $response = $this->getJson("widgets/{$widget->id}");
 
@@ -105,79 +63,64 @@ class CrudGenericActionsTest extends TestCase
         $response->assertJsonPath('data.name', 'Gamma');
     }
 
-    /**
-     * @return void
-     */
-    public function testShowReturns404ForAMissingRecord(): void
+    public function test_show_returns404_for_a_missing_record(): void
     {
         $response = $this->getJson('widgets/999999');
 
         $response->assertStatus(404);
     }
 
-    /**
-     * @return void
-     */
-    public function testEditUpdatesAnExistingRecordViaFormPut(): void
+    public function test_edit_updates_an_existing_record_via_form_put(): void
     {
-        $widget = Widget::create([ 'name' => 'Original' ]);
+        $widget = Widget::create(['name' => 'Original']);
 
         $response = $this->put(
-            "widgets/{$widget->id}", [ 'name' => 'Renamed' ],
-            [ 'Accept' => 'application/json' ]
+            "widgets/{$widget->id}", ['name' => 'Renamed'],
+            ['Accept' => 'application/json']
         );
 
         $response->assertStatus(200);
         $this->assertSame('Renamed', $widget->fresh()->name);
     }
 
-    /**
-     * @return void
-     */
-    public function testRemoveDeletesAnExistingRecord(): void
+    public function test_remove_deletes_an_existing_record(): void
     {
-        $widget = Widget::create([ 'name' => 'ToDelete' ]);
+        $widget = Widget::create(['name' => 'ToDelete']);
 
         $response = $this->delete(
-            "widgets/{$widget->id}", [], [ 'Accept' => 'application/json' ]
+            "widgets/{$widget->id}", [], ['Accept' => 'application/json']
         );
 
         $response->assertStatus(200);
-        $this->assertDatabaseMissing('widgets', [ 'id' => $widget->id ]);
+        $this->assertDatabaseMissing('widgets', ['id' => $widget->id]);
     }
 
-    /**
-     * @return void
-     */
-    public function testMassAddCreatesSeveralRecordsAtOnce(): void
+    public function test_mass_add_creates_several_records_at_once(): void
     {
         $response = $this->post(
             'widgets/mass', [
-                [ 'name' => 'Mass One' ],
-                [ 'name' => 'Mass Two' ]
+                ['name' => 'Mass One'],
+                ['name' => 'Mass Two'],
             ],
-            [ 'Accept' => 'application/json' ]
+            ['Accept' => 'application/json']
         );
 
         $response->assertStatus(201);
-        $this->assertDatabaseHas('widgets', [ 'name' => 'Mass One' ]);
-        $this->assertDatabaseHas('widgets', [ 'name' => 'Mass Two' ]);
+        $this->assertDatabaseHas('widgets', ['name' => 'Mass One']);
+        $this->assertDatabaseHas('widgets', ['name' => 'Mass Two']);
     }
 
-    /**
-     * @return void
-     */
-    public function testMassEditUpdatesSeveralRecordsAtOnce(): void
+    public function test_mass_edit_updates_several_records_at_once(): void
     {
-        $a = Widget::create([ 'name' => 'A' ]);
-        $b = Widget::create([ 'name' => 'B' ]);
+        $a = Widget::create(['name' => 'A']);
+        $b = Widget::create(['name' => 'B']);
 
         $response = $this->put(
             'widgets', [
-                [ 'id' => $a->id, 'name' => 'A-renamed' ],
-                [ 'id' => $b->id, 'name' => 'B-renamed' ]
+                ['id' => $a->id, 'name' => 'A-renamed'],
+                ['id' => $b->id, 'name' => 'B-renamed'],
             ],
-            [ 'Accept' => 'application/json' ]
+            ['Accept' => 'application/json']
         );
 
         $response->assertStatus(200);
@@ -185,30 +128,30 @@ class CrudGenericActionsTest extends TestCase
         $this->assertSame('B-renamed', $b->fresh()->name);
     }
 
-    /**
-     * @return void
-     */
-    public function testMassRemoveDeletesAllRecordsWhenNoneSpecified(): void
+    public function test_mass_remove_deletes_nothing_without_items_nor_filters(): void
     {
-        Widget::create([ 'name' => 'One' ]);
-        Widget::create([ 'name' => 'Two' ]);
+        Widget::create(['name' => 'One']);
+        Widget::create(['name' => 'Two']);
 
-        $response = $this->delete('widgets', [], [ 'Accept' => 'application/json' ]);
+        $this->deleteJson('widgets')->assertStatus(200);
 
-        $response->assertStatus(200);
-        $this->assertSame(0, Widget::count());
+        $this->assertSame(2, Widget::count());
     }
 
-    /**
-     * Exercises QueryStringToConfig + CRUD's filter DSL end-to-end,
-     * not just the repository's PHP-level filtering.
-     *
-     * @return void
-     */
-    public function testListCanBeFilteredByNameViaQueryString(): void
+    public function test_mass_remove_deletes_the_filtered_items(): void
     {
-        Widget::create([ 'name' => 'Findable Widget' ]);
-        Widget::create([ 'name' => 'Other' ]);
+        Widget::create(['name' => 'One']);
+        Widget::create(['name' => 'Two']);
+
+        $this->deleteJson('widgets?filters=name:eq(One)')->assertStatus(200);
+
+        $this->assertSame(['Two'], Widget::pluck('name')->all());
+    }
+
+    public function test_list_can_be_filtered_by_name_via_query_string(): void
+    {
+        Widget::create(['name' => 'Findable Widget']);
+        Widget::create(['name' => 'Other']);
 
         $response = $this->getJson('widgets?filters=name:lk(Findable)');
 
@@ -218,18 +161,15 @@ class CrudGenericActionsTest extends TestCase
     }
 
     /**
-     * The HTTP QUERY method (RFC 10008): same filter DSL as the test
-     * above, but carried in the request body rather than the URL.
-     *
-     * @return void
+     * RFC 10008: the parameters are in the body.
      */
-    public function testListCanBeFilteredByNameViaTheQueryHttpMethod(): void
+    public function test_list_can_be_filtered_by_name_via_the_query_http_method(): void
     {
-        Widget::create([ 'name' => 'Findable Widget' ]);
-        Widget::create([ 'name' => 'Other' ]);
+        Widget::create(['name' => 'Findable Widget']);
+        Widget::create(['name' => 'Other']);
 
         $response = $this->json('QUERY', 'widgets', [
-            'filters' => 'name:lk(Findable)'
+            'filters' => 'name:lk(Findable)',
         ]);
 
         $response->assertStatus(200);
@@ -237,16 +177,9 @@ class CrudGenericActionsTest extends TestCase
         $response->assertJsonPath('data.0.name', 'Findable Widget');
     }
 
-    /**
-     * A present-but-empty ?sort= (e.g. '?sort=' or '?sort=,,,') left
-     * 'query.order_by' unset while count() was still called on it -
-     * a TypeError in PHP 8+.
-     *
-     * @return void
-     */
-    public function testListDoesNotCrashOnAnEmptySortParameter(): void
+    public function test_list_does_not_crash_on_an_empty_sort_parameter(): void
     {
-        Widget::create([ 'name' => 'Solo' ]);
+        Widget::create(['name' => 'Solo']);
 
         $response = $this->getJson('widgets?sort=');
 
@@ -255,24 +188,17 @@ class CrudGenericActionsTest extends TestCase
     }
 
     /**
-     * Two sequential requests in the same test method deliberately:
-     * Laravel caches a Route's resolved controller instance, so both
-     * requests hit the same repository instance. A filtered request's
-     * conditions must not carry over into the next, unfiltered one.
-     *
-     * @return void
+     * Both requests share the same repository: Laravel keeps the controller of a route.
      */
-    public function testFilteringOneRequestDoesNotLeakIntoTheNextUnfilteredOne(): void
+    public function test_filtering_one_request_does_not_leak_into_the_next_unfiltered_one(): void
     {
-        Widget::create([ 'name' => 'Match' ]);
-        Widget::create([ 'name' => 'Match Too' ]);
-        Widget::create([ 'name' => 'Other' ]);
+        Widget::create(['name' => 'Match']);
+        Widget::create(['name' => 'Match Too']);
+        Widget::create(['name' => 'Other']);
 
         $this->getJson('widgets?filters=name:lk(Match)')
             ->assertJsonCount(2, 'data');
 
-        // If the old filter leaked into this unfiltered request, this
-        // would wrongly still come back as 2 instead of all 3.
         $this->getJson('widgets')
             ->assertJsonCount(3, 'data');
     }

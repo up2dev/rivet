@@ -1,27 +1,10 @@
 <?php
 
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | User Model
-    |--------------------------------------------------------------------------
-    |
-    | This user model.
-    |
-    */
+    // Journal the model events and the outgoing HTTP requests (needs MongoDB).
     'is_logged' => env('IS_LOGGED', false),
 
-    /*
-    |--------------------------------------------------------------------------
-    | SQL duration reporting
-    |--------------------------------------------------------------------------
-    |
-    | When true, enables Laravel's query log so ResponseService can
-    | report 'sql_duration' in every response's metadata. Off by
-    | default: this accumulates every query in memory for the request's
-    | lifetime, which is unwanted overhead in production and unsafe
-    | under Laravel Octane/Swoole. Turn on for local debugging.
-    |
-    */
+    // Report the time spent in SQL in every response. Keeps all the queries in
+    // memory: for debugging only.
     'sql_duration' => env('LOGS_SQL_DURATION', false),
 ];

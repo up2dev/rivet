@@ -1,43 +1,24 @@
 <?php
-/**
- * ScopesQueryToUser trait file
- *
- * PHP Version 8.1
- *
- * @category Trait
- * @package  Rivet\Data\Repositories\Concerns
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data\Repositories\Concerns;
 
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Restricts a query to the current user's own rows when the model has
- * a user-owning column, with an exemption list for specific Controller
- * actions.
- *
- * @category Trait
- * @package  Rivet\Data\Repositories\Concerns
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Limits a repository to the current user's own rows when the table has
+ * a user column (config/crud.php).
  */
 trait ScopesQueryToUser
 {
     /**
-     * The calling Controller's action names exempted from the
-     * per-user query scoping below, set by
-     * BaseController::$AUTH_UNLIMITED.
+     * Controller actions exempted from the scoping.
      *
      * @var string[]
      */
     protected array $auth_unlimited = [];
 
     /**
-     * Set the calling Controller's unlimited action names.
-     *
-     * @param string[] $methods The Controller::$AUTH_UNLIMITED value
-     *
-     * @return void
+     * @param  string[]  $methods  The controller's $AUTH_UNLIMITED
      */
     public function setAuthUnlimited(array $methods): void
     {
@@ -45,34 +26,35 @@ trait ScopesQueryToUser
     }
 
     /**
-     * Format Query filter by user to limit resource access.
-     * Only work if the resource is link to the user via a user_id row.
-     *
-     * @param array $fields Add user_id = Auth::id to the included fields
-     *
-     * @return void
+     * Without fields, restrict the query to the user's rows (and to rows
+     * without owner). With fields, make the user the owner of the new row.
      */
     protected function setQueryLimiters(?array &$fields = null): void
     {
-        $urelation = config('crud.user_relation');
-        $ufk = config('crud.user_fk');
-
-        if (
-            Schema::hasColumn($this->getTable(), $ufk) && auth()->check()
-        ) {
-            $action = optional(request()->route())->getActionMethod();
-
-            if (!in_array($action, $this->auth_unlimited)) {
-                if (is_null($fields)) {
-                    $this->query->where(
-                        function ($q) use ($ufk) {
-                            $q->where($ufk, auth()->user()->id)->orWhereNull($ufk);
-                        }
-                    );
-                } elseif (!is_null($this->model)) {
-                    $this->model->$urelation()->associate(auth()->user());
-                }
-            }
+        if (! $this->isScopedToUser()) {
+            return;
         }
+
+        $user_fk = config('crud.user_fk');
+
+        if (is_null($fields)) {
+            $column = "{$this->table}.{$user_fk}";
+
+            $this->query->where(
+                fn ($query) => $query->where($column, auth()->id())->orWhereNull($column)
+            );
+
+            return;
+        }
+
+        $this->model->{config('crud.user_relation')}()->associate(auth()->user());
+        unset($fields[$user_fk]);
+    }
+
+    protected function isScopedToUser(): bool
+    {
+        return auth()->check()
+            && ! in_array(request()->route()?->getActionMethod(), $this->auth_unlimited)
+            && Schema::hasColumn($this->table, config('crud.user_fk'));
     }
 }

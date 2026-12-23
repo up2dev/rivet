@@ -1,7 +1,4 @@
 <?php
-// Fixture table for tests only - lets Widget belong to a
-// WidgetCategory, exercising CRUD's relation-based filter/sort/join
-// logic.
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -9,11 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     *
-     * @return void
-     */
     public function up(): void
     {
         Schema::create('widget_categories', function (Blueprint $table) {
@@ -23,11 +15,6 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     *
-     * @return void
-     */
     public function down(): void
     {
         Schema::dropIfExists('widget_categories');

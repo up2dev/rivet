@@ -1,24 +1,13 @@
 <?php
 
+/*
+ * Permissions registered by rivet:permission:sync: one per API route, minus the
+ * exceptions, plus the additional ones.
+ */
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | Additionnal
-    |--------------------------------------------------------------------------
-    |
-    | This implement additional permissions to create
-    |
-    */
     'additional' => [],
 
-    /*
-    |--------------------------------------------------------------------------
-    | Route exceptions
-    |--------------------------------------------------------------------------
-    |
-    | This implement the routes to ignore in permissions
-    |
-    */
+    // 'uri:METHOD', without the api/ prefix. * matches anything.
     'route_exceptions' => [
         'auth:*',
         'auth/login:*',
@@ -26,8 +15,7 @@ return [
         'auth/logout:*',
         'auth/user/email/{token}:*',
         'auth/user/login:*',
-        'auth/pwd/forgot:*',
-        'auth/pwd/renew:*',
-        'auth/pwd/{token}:*'
-    ]
+        'auth/pwd/*:*',
+        'auth/2fa/*:*',
+    ],
 ];

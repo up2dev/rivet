@@ -1,168 +1,89 @@
 <?php
-/**
- * Sendmail class file
- *
- * PHP Version 8.1
- *
- * @category Model
- * @package  Rivet\Data\Models\Log
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data\Models\Log;
 
-use GuzzleHttp\Psr7\Request as GuzzleRequest;
-use GuzzleHttp\Psr7\Response as GuzzleResponse;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Str;
 use MongoDB\Laravel\Eloquent\Model as MongoModel;
 
 /**
- * A logged event on a model (create/update/delete/...), stored on a
- * dedicated MongoDB connection.
- *
- * @category Model
- * @package  Rivet\Data\Models\Log
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Journal of the model events and outgoing HTTP requests, stored in MongoDB.
  */
 class Log extends MongoModel
 {
-    /**
-     * The database connection that should be used by the model.
-     *
-     * @var string
-     */
+    public const UPDATED_AT = null;
+
     protected $connection = 'mongodb';
 
-    /**
-     * Indicates if the model should be timestamped.
-     *
-     * @var bool
-     */
-    public $timestamps = [ 'created_at' ];
+    protected $fillable = ['process', 'source', 'code', 'data', 'created_at'];
 
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var array
-     */
-    protected $fillable = [
-        'process', 'source', 'code', 'data', 'created_at'
-    ];
-
-    /**
-     * Create a new cast class instance.
-     *
-     * @return void
-     */
-    public function __construct(array $attributes = array())
+    public function __construct(array $attributes = [])
     {
-        // $this->id = Log::all()->count() + 1;
-
-        if (!isset($attributes['process'])) {
-            $attributes['process'] = config('logs.process');
-        }
-
-        if (!isset($attributes['source'])) {
-            $attributes['source'] = \Transliterator::createFromRules(
-                ':: Any-Latin;'
-                . ':: NFD;'
-                . ':: [:Nonspacing Mark:] Remove;'
-                . ':: NFC;'
-                . ':: Upper();'
-                . '[:Separator:] > \'-\''
-            )->transliterate(config('app.name', 'K')) . '-API';
-        }
-
-        parent::__construct($attributes);
+        parent::__construct($attributes + [
+            'process' => config('logs.process'),
+            'source' => Str::of(config('app.name'))->ascii()->upper()->replace(' ', '-').'-API',
+        ]);
     }
 
-    /**
-     * -------------------------------------------------------------------------
-     * Relations
-     * -------------------------------------------------------------------------
-     */
-
-    /**
-     * -------------------------------------------------------------------------
-     * Mutators
-     * -------------------------------------------------------------------------
-     */
-
-    /**
-     * Set the log's data.
-     *
-     * @param Model|Request|Response|array $value The data value
-     *
-     * @return void
-     */
-    public function setDataAttribute(
-        Model|Request|Response|array|string $value
-    ): void
+    protected function data(): Attribute
     {
-        if ($value instanceof Model) {
-            $value = [
-                'uid' => $value->log_uid,
-                'table' => $value->getTable(),
-                'model' => get_class($value),
-                'original' => $value->getRawOriginal(),
-                'attributes' => $value->getAttributes()
-            ];
-        }
+        return Attribute::set(fn (Model|Request|Response|array|string $value) => ['data' => [
+            ...$this->describe($value),
+            'is_authenticated' => auth()->check(),
+            ...(auth()->check() ? ['user_id' => auth()->id()] : []),
+        ]]);
+    }
 
-        if ($value instanceof Request) {
-            $guzzle_request = $value->toPsrRequest();
+    private function describe(Model|Request|Response|array|string $value): array
+    {
+        return match (true) {
+            $value instanceof Model => $this->describeModel($value),
+            $value instanceof Request => $this->describeRequest($value),
+            $value instanceof Response => $this->describeResponse($value),
+            is_string($value) => json_decode($value, true),
+            default => $value,
+        };
+    }
 
-            if ($guzzle_request instanceof GuzzleRequest) {
-                $value = [
-                    'method' => $guzzle_request->getMethod(),
-                    //   -requestTarget: null
-                    'protocol' => "{$guzzle_request->getUri()->getScheme()}:{$guzzle_request->getProtocolVersion()}",
-                    // 'user' => $value->getUri()->getUserInfo(),
-                    'host' => $guzzle_request->getUri()->getHost(),
-                    'port' => $guzzle_request->getUri()->getPort(),
-                    'path' => $guzzle_request->getUri()->getPath(),
-                    'query_string' => $guzzle_request->getUri()->getQuery(),
-                    'anchor' => $guzzle_request->getUri()->getFragment(),
-                    //   -uri: GuzzleHttp\Psr7\Uri^ {#3138
-                    //     -composedComponents: null },
-                    'headers' => $guzzle_request->getHeaders(),
-                    'body' => $value->data()
-                ];
-            } else {
-                $value = [
-                    'error' => 'Can\'t log that kind of request (yet?).'
-                ];
-            }
-        }
+    private function describeModel(Model $model): array
+    {
+        return [
+            'uid' => $model->log_uid,
+            'table' => $model->getTable(),
+            'model' => $model::class,
+            'original' => $model->getRawOriginal(),
+            'attributes' => $model->getAttributes(),
+        ];
+    }
 
-        if ($value instanceof Response) {
-            $guzzle_response = $value->toPsrResponse();
+    private function describeRequest(Request $request): array
+    {
+        $psr_request = $request->toPsrRequest();
+        $uri = $psr_request->getUri();
 
-            if ($guzzle_response instanceof GuzzleResponse) {
-                $value = [
-                    'status' => $guzzle_response->getStatusCode(),
-                    'reason' => $guzzle_response->getReasonPhrase(),
-                    'headers' => $guzzle_response->getHeaders(),
-                    'body' => (
-                        is_null(json_decode($value->body(), true))?
-                            e($value->body()):
-                            json_decode($value->body(), true)
-                    )
-                ];
-            } else {
-                $value = [
-                    'error' => 'Can\'t log that kind of response (yet?).'
-                ];
-            }
-        }
+        return [
+            'method' => $psr_request->getMethod(),
+            'protocol' => "{$uri->getScheme()}:{$psr_request->getProtocolVersion()}",
+            'host' => $uri->getHost(),
+            'port' => $uri->getPort(),
+            'path' => $uri->getPath(),
+            'query_string' => $uri->getQuery(),
+            'anchor' => $uri->getFragment(),
+            'headers' => $psr_request->getHeaders(),
+            'body' => $request->data(),
+        ];
+    }
 
-        $value['is_authenticated'] = !is_null(auth()->user());
-
-        if ($value['is_authenticated']) {
-            $value['user_id'] = auth()->user()->id;
-        }
-
-        $this->attributes['data'] = is_string($value)? json_decode($value): $value;
+    private function describeResponse(Response $response): array
+    {
+        return [
+            'status' => $response->status(),
+            'reason' => $response->reason(),
+            'headers' => $response->headers(),
+            'body' => $response->json() ?? e($response->body()),
+        ];
     }
 }

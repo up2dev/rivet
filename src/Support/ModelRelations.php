@@ -38,7 +38,7 @@ class ModelRelations
     {
         $relations = [];
 
-        foreach ((new ReflectionClass($model))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
+        foreach (new ReflectionClass($model)->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
             if (self::isRelation($method, $type)) {
                 $relations[$method->getName()] = $model->newInstance()->{$method->getName()}();
             }

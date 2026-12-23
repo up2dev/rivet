@@ -1,21 +1,14 @@
 <?php
-/**
- * Permission class file
- *
- * PHP Version 8.1
- *
- * @category Model
- * @package  Rivet\Data\Models\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data\Models\Auth;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\Factory;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Rivet\Data\Models\BaseModel;
@@ -23,164 +16,73 @@ use Rivet\Data\Models\Dictionaries\Types\PermissionType;
 use Rivet\Database\Factories\Auth\PermissionFactory;
 
 /**
- * Permission
- *
- * @category Model
- * @package  Rivet\Data\Models\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Restricts the routes whose uid (see ra_to_uid()) it matches to the roles
+ * holding it.
  */
 class Permission extends BaseModel
 {
     use HasFactory, SoftDeletes;
 
-    /**
-     * The uid associated with the model log.
-     *
-     * @var string
-     */
     public $log_uid = 'Permission';
 
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var array
-     */
-    protected $fillable = [ 'uid', 'name', 'permission_type_id' ];
+    protected $fillable = ['uid', 'name', 'permission_type_id'];
 
-    /**
-     * The relationships that should always be loaded.
-     *
-     * @var array
-     */
-    protected $with = [ /*'type'*/ ];
+    protected $appends = ['routes'];
 
-    /**
-     * The accessors to append to the model's array form.
-     *
-     * @var array
-     */
-    protected $appends = [ 'routes' ];
+    protected $hidden = ['pivot', 'permission_type_id', 'deleted_at'];
 
-    /**
-     * The attributes excluded from the model's JSON form.
-     *
-     * @var array
-     */
-    protected $hidden = [ 'pivot', 'permission_type_id', 'deleted_at' ];
-
-    /**
-     * Create a new factory instance for the model.
-     *
-     * @return \Illuminate\Database\Eloquent\Factories\Factory
-     */
     protected static function newFactory(): Factory
     {
         return PermissionFactory::new();
     }
 
-    /**
-     * -------------------------------------------------------------------------
-     * Relations
-     * -------------------------------------------------------------------------
-     */
-
-    /**
-     * Get the Permission's Roles.
-     *
-     * @return BelongsToMany
-     */
     public function roles(): BelongsToMany
     {
-        return $this->belongsToMany(
-            Role::class, 'role_permission'
-        )->without('roles');
+        return $this->belongsToMany(Role::class, 'role_permission')->without('permissions');
     }
 
-    /**
-     * Get the Permission's Type.
-     *
-     * @return BelongsTo
-     */
     public function permissionType(): BelongsTo
     {
         return $this->belongsTo(PermissionType::class)->without('permissions');
     }
 
-    /**
-     * Get the Permission's Type.
-     *
-     * @return BelongsTo
-     */
     public function type(): BelongsTo
     {
         return $this->permissionType();
     }
 
     /**
-     * -------------------------------------------------------------------------
-     * Mutators
-     * -------------------------------------------------------------------------
-     */
-
-    /**
-     * Get the Permission's routes.
+     * The protected routes: those of one action ('RAR_AUTHROLE_EDIT') or, for a
+     * controller ('RAR_AUTHROLE'), those without a permission of their own.
      *
-     * @return Collection
+     * @return Attribute<Collection<int, array{uid: string, uri: string, method: string[]}>, never>
      */
-    public function getRoutesAttribute(): Collection
+    protected function routes(): Attribute
     {
-        $routes = new Collection();
-        $attrs = $this->attributes;
-        $controller = Str::after($attrs['uid'], '_');
-        $controller = Str::contains($controller, '_')? '_' . Str::after(
-            $controller, '_'
-        ): '';
-        $controller = Str::beforeLast($attrs['uid'], $controller);
-        $has_method = false;
+        return Attribute::get(fn () => $this->findRoutes());
+    }
 
-        foreach (Route::getRoutes() as $route) {
-            if (
-                isset($route->action['middleware']) &&
-                in_array('rivet.auth:sanctum', $route->action['middleware'])
-            ) {
-                $uid = ra_to_uid($route);
+    private function findRoutes(): Collection
+    {
+        $routes = collect(Route::getRoutes()->getRoutes())
+            ->filter(fn ($route) => in_array('rivet.auth:sanctum', $route->middleware()))
+            ->map(fn ($route) => [
+                'uid' => ra_to_uid($route), 'uri' => $route->uri, 'method' => $route->methods,
+            ]);
 
-                if (Str::startsWith($uid, "{$controller}_")) {
-                    $has_method = !$has_method? Str::contains(
-                        $attrs['uid'], Str::after($uid, "{$controller}_")
-                    ): $has_method;
+        $own = $routes->filter(fn (array $route) => Str::startsWith($this->uid, $route['uid']));
 
-                    if ($has_method || Permission::where(
-                        'uid', 'LIKE', "{$uid}%"
-                    )->where(
-                        'id', '<>', $attrs['id']
-                    )->where(
-                        'permission_type_id', PermissionType::firstWhere('uid', 'ENDPOINT')->id
-                    )->count() === 0) {
-                        $routes->add([
-                            'uid'    => $uid,
-                            'uri'    => $route->uri,
-                            'method' => $route->methods
-                        ]);
-                    }
-                }
-            // } else {
-            //     if (Str::startsWith($route->uri, 'api')) {
-            //         $routes->add([
-            //             'uid'    => null,
-            //             'uri'    => $route->uri,
-            //             'method' => $route->methods
-            //         ]);
-            //     }
-            }
+        if ($own->isNotEmpty()) {
+            return $own->values();
         }
 
-        if ($has_method) {
-            $routes = $routes->filter(function ($route) use ($attrs) {
-                return Str::startsWith($attrs['uid'], $route['uid']);
-            })->values();
-        }
+        $others = self::pluck('uid');
 
-        return $routes;
+        return $routes
+            ->filter(fn (array $route) => Str::startsWith($route['uid'], "{$this->uid}_"))
+            ->reject(fn (array $route) => $others->contains(
+                fn (string $uid) => Str::startsWith($uid, $route['uid'])
+            ))
+            ->values();
     }
 }

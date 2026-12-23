@@ -1,82 +1,43 @@
 <?php
-/**
- * TwoFactorTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Auth;
 
 use Illuminate\Support\Facades\Mail;
 use PragmaRX\Google2FA\Google2FA;
-use Rivet\Tests\TestCase;
-use Rivet\Data\Models\Auth\User;
-use Rivet\Data\Models\Auth\TwoFactorMethod;
-use Rivet\Data\Models\Auth\Role;
 use Rivet\Data\Models\Auth\Permission;
+use Rivet\Data\Models\Auth\Role;
+use Rivet\Data\Models\Auth\TwoFactorMethod;
+use Rivet\Data\Models\Auth\User;
 use Rivet\Data\Models\Dictionaries\Types\PermissionType;
+use Rivet\Mail\BaseMail;
 use Rivet\Tests\Support\HostUser;
+use Rivet\Tests\TestCase;
 
 /**
- * Covers Rivet's native two-factor authentication end to end: the
- * login-time decision (none/verify/enroll), TOTP setup and
- * confirmation, login verification, forced enrollment, and the
- * exemption permission.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Two-factor authentication, from enrollment to login.
  */
 class TwoFactorTest extends TestCase
 {
-    /**
-     * @return User
-     */
-    private function _sentEmailCode(): string
+    private function sentEmailCode(): string
     {
-        return (string) Mail::sent(\Rivet\Mail\BaseMail::class)->last()->code;
+        return (string) Mail::sent(BaseMail::class)->last()->viewData['code'];
     }
 
-    /**
-     * @return User
-     */
-    private function _createUser(): User
+    public function test_login_with_no_two_factor_proceeds_normally(): void
     {
-        return User::create([
-            'login'             => 'jdoe',
-            'email'             => 'jdoe@example.test',
-            'email_verified_at' => now(),
-            'password'          => 'Passw0rd!'
-        ]);
-    }
-
-    /**
-     * With no enrolled method and force_enrollment off (the default),
-     * login proceeds exactly as it did before this feature existed.
-     *
-     * @return void
-     */
-    public function testLoginWithNoTwoFactorProceedsNormally(): void
-    {
-        $this->_createUser();
+        $this->createUser();
 
         $response = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ]);
 
         $response->assertStatus(200);
         $this->assertArrayHasKey('token', $response->json('data'));
     }
 
-    /**
-     * @return void
-     */
-    public function testTotpSetupThenConfirmActivatesTheMethod(): void
+    public function test_totp_setup_then_confirm_activates_the_method(): void
     {
-        $user = $this->_createUser();
+        $user = $this->createUser();
 
         $setup = $this->actingAs($user, 'sanctum')
             ->postJson('/api/auth/2fa/totp/setup')->json('data');
@@ -84,10 +45,10 @@ class TwoFactorTest extends TestCase
         $this->assertNotEmpty($setup['secret']);
         $this->assertStringContainsString('otpauth://', $setup['qr_uri']);
 
-        $code = (new Google2FA())->getCurrentOtp($setup['secret']);
+        $code = (new Google2FA)->getCurrentOtp($setup['secret']);
 
         $response = $this->actingAs($user, 'sanctum')
-            ->postJson('/api/auth/2fa/totp/confirm', [ 'code' => $code ]);
+            ->postJson('/api/auth/2fa/totp/confirm', ['code' => $code]);
 
         $response->assertStatus(200);
         $this->assertNotNull(
@@ -97,24 +58,15 @@ class TwoFactorTest extends TestCase
     }
 
     /**
-     * setup()/confirm() etc. deliberately run without 'rivet.auth:sanctum'
-     * (so the same routes also serve the pending-token/forced-enrollment
-     * case) - _targetUser() falls back to $request->user('sanctum') for
-     * the self-service branch. actingAs($user, 'sanctum') would NOT
-     * catch a regression here: it calls Auth::shouldUse('sanctum')
-     * internally, changing the default guard for the whole test, which
-     * masks exactly this bug. A real bearer token, issued by an actual
-     * login and sent as a header, is the only way to exercise the same
-     * resolution path a real frontend request goes through.
-     *
-     * @return void
+     * Uses a real bearer token: actingAs() would set the default guard, and hide a
+     * route that forgets to name the 'sanctum' one.
      */
-    public function testSelfServiceSetupAuthenticatesWithARealBearerToken(): void
+    public function test_self_service_setup_authenticates_with_a_real_bearer_token(): void
     {
-        $this->_createUser();
+        $this->createUser();
 
         $token = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data.token');
 
         $response = $this->withHeader('Authorization', "Bearer {$token}")
@@ -124,17 +76,14 @@ class TwoFactorTest extends TestCase
         $this->assertNotEmpty($response->json('data.secret'));
     }
 
-    /**
-     * @return void
-     */
-    public function testTotpConfirmRejectsAWrongCode(): void
+    public function test_totp_confirm_rejects_a_wrong_code(): void
     {
-        $user = $this->_createUser();
+        $user = $this->createUser();
 
         $this->actingAs($user, 'sanctum')->postJson('/api/auth/2fa/totp/setup');
 
         $response = $this->actingAs($user, 'sanctum')
-            ->postJson('/api/auth/2fa/totp/confirm', [ 'code' => '000000' ]);
+            ->postJson('/api/auth/2fa/totp/confirm', ['code' => '000000']);
 
         $response->assertStatus(400);
         $this->assertNull(
@@ -143,133 +92,107 @@ class TwoFactorTest extends TestCase
         );
     }
 
-    /**
-     * With a confirmed TOTP method, login stops short of a Sanctum
-     * token and hands back a pending 'verify' token instead.
-     *
-     * @return void
-     */
-    public function testLoginWithConfirmedTotpReturnsAPendingVerifyToken(): void
+    public function test_login_with_confirmed_totp_returns_a_pending_verify_token(): void
     {
-        $user = $this->_createUser();
-        $secret = (new Google2FA())->generateSecretKey();
+        $user = $this->createUser();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'totp',
-            'secret' => $secret, 'confirmed_at' => now()
+            'secret' => $secret, 'confirmed_at' => now(),
         ]);
 
         $response = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ]);
 
         $response->assertStatus(200);
         $data = $response->json('data');
 
         $this->assertSame('verify', $data['intent']);
-        $this->assertSame([ 'totp' ], $data['methods']);
+        $this->assertSame(['totp'], $data['methods']);
         $this->assertNotEmpty($data['pending_token']);
         $this->assertArrayNotHasKey('token', $data);
     }
 
-    /**
-     * The full round trip: login gates behind a pending token, the
-     * correct TOTP code against it issues a real Sanctum token.
-     *
-     * @return void
-     */
-    public function testVerifyingWithTheCorrectCodeCompletesLogin(): void
+    public function test_verifying_with_the_correct_code_completes_login(): void
     {
-        $user = $this->_createUser();
-        $secret = (new Google2FA())->generateSecretKey();
+        $user = $this->createUser();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'totp',
-            'secret' => $secret, 'confirmed_at' => now()
+            'secret' => $secret, 'confirmed_at' => now(),
         ]);
 
         $pending = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data');
 
-        $code = (new Google2FA())->getCurrentOtp($secret);
+        $code = (new Google2FA)->getCurrentOtp($secret);
 
         $response = $this->postJson('/api/auth/2fa/verify', [
             'pending_token' => $pending['pending_token'],
-            'method'        => 'totp',
-            'code'          => $code
+            'method' => 'totp',
+            'code' => $code,
         ]);
 
         $response->assertStatus(200);
         $this->assertArrayHasKey('token', $response->json('data'));
     }
 
-    /**
-     * A pending token is single-use: verifying twice with the same
-     * token fails the second time.
-     *
-     * @return void
-     */
-    public function testAPendingTokenCannotBeReusedAfterVerification(): void
+    public function test_a_pending_token_cannot_be_reused_after_verification(): void
     {
-        $user = $this->_createUser();
-        $secret = (new Google2FA())->generateSecretKey();
+        $user = $this->createUser();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'totp',
-            'secret' => $secret, 'confirmed_at' => now()
+            'secret' => $secret, 'confirmed_at' => now(),
         ]);
 
         $pending = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data');
 
-        $code = (new Google2FA())->getCurrentOtp($secret);
+        $code = (new Google2FA)->getCurrentOtp($secret);
 
         $this->postJson('/api/auth/2fa/verify', [
             'pending_token' => $pending['pending_token'],
-            'method' => 'totp', 'code' => $code
+            'method' => 'totp', 'code' => $code,
         ])->assertStatus(200);
 
         $response = $this->postJson('/api/auth/2fa/verify', [
             'pending_token' => $pending['pending_token'],
-            'method' => 'totp', 'code' => $code
+            'method' => 'totp', 'code' => $code,
         ]);
 
         $response->assertStatus(401);
     }
 
-    /**
-     * verify() must honour ?with=, the same way AuthController::login()
-     * does for a direct (no 2FA) login - issueToken()'s own docblock
-     * promises "the same token shape", which a silently-missing relation
-     * would break.
-     *
-     * @return void
-     */
-    public function testVerifyEagerLoadsRequestedRelations(): void
+    public function test_verify_eager_loads_requested_relations(): void
     {
-        $user = $this->_createUser();
-        $secret = (new Google2FA())->generateSecretKey();
+        $user = $this->createUser();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'totp',
-            'secret' => $secret, 'confirmed_at' => now()
+            'secret' => $secret, 'confirmed_at' => now(),
         ]);
 
-        $role = Role::create([ 'uid' => 'MEMBER', 'name' => 'Member' ]);
+        $role = Role::create(['uid' => 'MEMBER', 'name' => 'Member']);
         $user->roles()->attach($role->id);
 
         $pending = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data');
 
-        $code = (new Google2FA())->getCurrentOtp($secret);
+        $code = (new Google2FA)->getCurrentOtp($secret);
 
         $response = $this->postJson('/api/auth/2fa/verify?with=roles', [
             'pending_token' => $pending['pending_token'],
-            'method'        => 'totp',
-            'code'          => $code
+            'method' => 'totp',
+            'code' => $code,
         ]);
 
         $response->assertStatus(200);
@@ -278,59 +201,44 @@ class TwoFactorTest extends TestCase
     }
 
     /**
-     * verify() and the pending-token middleware must resolve the user
-     * through config('crud.user_model') - a host application's own User
-     * subclass (default eager-loaded relations, accessors, etc.) - not
-     * Rivet's own base class hardcoded, which would silently discard
-     * every one of those customizations on this path only. HostUser's
-     * appended 'is_host_user' attribute is the concrete, JSON-observable
-     * proof: it's only present when this exact subclass was the one
-     * actually instantiated.
-     *
-     * @return void
+     * The user must come from crud.user_model: HostUser is recognised by its
+     * 'is_host_user' attribute.
      */
-    public function testVerifyResolvesTheConfiguredUserModel(): void
+    public function test_verify_resolves_the_configured_user_model(): void
     {
-        config([ 'crud.user_model' => HostUser::class ]);
+        config(['crud.user_model' => HostUser::class]);
 
-        $user = $this->_createUser();
-        $secret = (new Google2FA())->generateSecretKey();
+        $user = $this->createUser();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'totp',
-            'secret' => $secret, 'confirmed_at' => now()
+            'secret' => $secret, 'confirmed_at' => now(),
         ]);
 
         $pending = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data');
 
-        $code = (new Google2FA())->getCurrentOtp($secret);
+        $code = (new Google2FA)->getCurrentOtp($secret);
 
         $response = $this->postJson('/api/auth/2fa/verify', [
             'pending_token' => $pending['pending_token'],
-            'method'        => 'totp',
-            'code'          => $code
+            'method' => 'totp',
+            'code' => $code,
         ]);
 
         $response->assertStatus(200);
         $this->assertTrue($response->json('data.user.is_host_user'));
     }
 
-    /**
-     * With force_enrollment on and no confirmed method, login gates
-     * behind a pending 'enroll' token rather than letting the user
-     * through unprotected.
-     *
-     * @return void
-     */
-    public function testForcedEnrollmentGatesLoginWhenNoMethodIsConfirmed(): void
+    public function test_forced_enrollment_gates_login_when_no_method_is_confirmed(): void
     {
-        config([ 'two_factor.force_enrollment' => true ]);
-        $this->_createUser();
+        config(['two_factor.force_enrollment' => true]);
+        $this->createUser();
 
         $response = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ]);
 
         $data = $response->json('data');
@@ -339,89 +247,68 @@ class TwoFactorTest extends TestCase
         $this->assertArrayNotHasKey('token', $data);
     }
 
-    /**
-     * Completing enrollment via a pending-enroll token (forced
-     * enrollment at login) issues the real Sanctum token immediately -
-     * confirming the method IS the proof needed to finish logging in.
-     *
-     * @return void
-     */
-    public function testConfirmingEnrollmentViaAPendingTokenCompletesLogin(): void
+    public function test_confirming_enrollment_via_a_pending_token_completes_login(): void
     {
-        config([ 'two_factor.force_enrollment' => true ]);
-        $user = $this->_createUser();
+        config(['two_factor.force_enrollment' => true]);
+        $user = $this->createUser();
 
         $pending = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data');
 
         $setup = $this->postJson('/api/auth/2fa/totp/setup', [
-            'pending_token' => $pending['pending_token']
+            'pending_token' => $pending['pending_token'],
         ])->json('data');
 
-        $code = (new Google2FA())->getCurrentOtp($setup['secret']);
+        $code = (new Google2FA)->getCurrentOtp($setup['secret']);
 
         $response = $this->postJson('/api/auth/2fa/totp/confirm', [
             'pending_token' => $pending['pending_token'],
-            'code'          => $code
+            'code' => $code,
         ]);
 
         $response->assertStatus(200);
         $this->assertArrayHasKey('token', $response->json('data'));
     }
 
-    /**
-     * A user holding the exemption permission skips two-factor
-     * entirely, even with forced enrollment on.
-     *
-     * @return void
-     */
-    public function testBypassPermissionSkipsForcedEnrollment(): void
+    public function test_bypass_permission_skips_forced_enrollment(): void
     {
-        config([ 'two_factor.force_enrollment' => true ]);
+        config(['two_factor.force_enrollment' => true]);
 
-        $type = PermissionType::create([ 'uid' => 'ENDPOINT', 'name' => 'Endpoint' ]);
+        $type = PermissionType::create(['uid' => 'ENDPOINT', 'name' => 'Endpoint']);
         $permission = Permission::create([
             'uid' => 'RIVET_BYPASS_2FA', 'name' => 'RIVET_BYPASS_2FA',
-            'permission_type_id' => $type->id
+            'permission_type_id' => $type->id,
         ]);
-        $role = Role::create([ 'uid' => 'EXEMPT', 'name' => 'Exempt' ]);
+        $role = Role::create(['uid' => 'EXEMPT', 'name' => 'Exempt']);
         $role->permissions()->attach($permission->id);
 
-        $user = $this->_createUser();
+        $user = $this->createUser();
         $user->roles()->attach($role->id);
 
         $response = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ]);
 
         $this->assertArrayHasKey('token', $response->json('data'));
     }
 
-    /**
-     * Disabling a method requires full normal authentication - a
-     * pending token alone (even a valid one) must not be accepted,
-     * or a compromised pending token could strip a user's existing
-     * protection.
-     *
-     * @return void
-     */
-    public function testDisablingAMethodRequiresFullAuthentication(): void
+    public function test_disabling_a_method_requires_full_authentication(): void
     {
-        $user = $this->_createUser();
-        $secret = (new Google2FA())->generateSecretKey();
+        $user = $this->createUser();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'totp',
-            'secret' => $secret, 'confirmed_at' => now()
+            'secret' => $secret, 'confirmed_at' => now(),
         ]);
 
         $pending = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data');
 
         $response = $this->deleteJson('/api/auth/2fa/totp', [
-            'pending_token' => $pending['pending_token']
+            'pending_token' => $pending['pending_token'],
         ]);
 
         $response->assertStatus(401);
@@ -431,79 +318,58 @@ class TwoFactorTest extends TestCase
         );
     }
 
-    /**
-     * @return void
-     */
-    public function testMethodsListsConfiguredAvailableAndUsersConfirmedMethods(): void
+    public function test_methods_lists_configured_available_and_users_confirmed_methods(): void
     {
-        config([ 'two_factor.available_methods' => [ 'totp', 'email' ] ]);
-        $user = $this->_createUser();
-        $secret = (new Google2FA())->generateSecretKey();
+        config(['two_factor.available_methods' => ['totp', 'email']]);
+        $user = $this->createUser();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'totp',
-            'secret' => $secret, 'confirmed_at' => now()
+            'secret' => $secret, 'confirmed_at' => now(),
         ]);
-        // Enrôlement démarré mais jamais confirmé : ne doit pas apparaître
-        // dans 'enabled'.
+        // Started, never confirmed: not listed in 'enabled'.
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => 'email',
-            'secret' => null, 'confirmed_at' => null
+            'secret' => null, 'confirmed_at' => null,
         ]);
 
         $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/auth/2fa/methods');
 
         $response->assertStatus(200);
-        $this->assertSame([ 'totp', 'email' ], $response->json('data.available'));
-        $this->assertSame([ 'totp' ], $response->json('data.enabled'));
+        $this->assertSame(['totp', 'email'], $response->json('data.available'));
+        $this->assertSame(['totp'], $response->json('data.enabled'));
     }
 
-    /**
-     * @return void
-     */
-    public function testMethodsRequiresFullAuthentication(): void
+    public function test_methods_requires_full_authentication(): void
     {
-        $this->_createUser();
+        $this->createUser();
 
         $response = $this->getJson('/api/auth/2fa/methods');
 
         $response->assertStatus(401);
     }
 
-    /**
-     * A pending 'enroll' response lists the project's configured
-     * available methods, so the frontend knows what to offer - nothing
-     * is confirmed yet for this user to infer it from otherwise.
-     *
-     * @return void
-     */
-    public function testForcedEnrollmentListsConfiguredAvailableMethods(): void
+    public function test_forced_enrollment_lists_configured_available_methods(): void
     {
         config([
             'two_factor.force_enrollment' => true,
-            'two_factor.available_methods' => [ 'totp' ],
+            'two_factor.available_methods' => ['totp'],
         ]);
-        $this->_createUser();
+        $this->createUser();
 
         $response = $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ]);
 
-        $this->assertSame([ 'totp' ], $response->json('data.methods'));
+        $this->assertSame(['totp'], $response->json('data.methods'));
     }
 
-    /**
-     * A method left out of available_methods is rejected outright, even
-     * called directly - the config is an actual restriction, not just
-     * what the login response happens to advertise.
-     *
-     * @return void
-     */
-    public function testSetupRejectsAMethodNotInAvailableMethods(): void
+    public function test_setup_rejects_a_method_not_in_available_methods(): void
     {
-        config([ 'two_factor.available_methods' => [ 'email' ] ]);
-        $user = $this->_createUser();
+        config(['two_factor.available_methods' => ['email']]);
+        $user = $this->createUser();
 
         $response = $this->actingAs($user, 'sanctum')
             ->postJson('/api/auth/2fa/totp/setup');
@@ -511,25 +377,22 @@ class TwoFactorTest extends TestCase
         $response->assertStatus(404);
     }
 
-    /**
-     * @return void
-     */
-    public function testEnablingEmailSendsACodeAndConfirmingActivatesIt(): void
+    public function test_enabling_email_sends_a_code_and_confirming_activates_it(): void
     {
         Mail::fake();
 
-        $user = $this->_createUser();
+        $user = $this->createUser();
 
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/auth/2fa/email/enable')->assertStatus(200);
 
-        Mail::assertSent(\Rivet\Mail\BaseMail::class);
+        Mail::assertSent(BaseMail::class);
 
         // Only a hash is cached: read the code from the sent email.
-        $code = $this->_sentEmailCode();
+        $code = $this->sentEmailCode();
 
         $response = $this->actingAs($user, 'sanctum')
-            ->postJson('/api/auth/2fa/email/confirm', [ 'code' => $code ]);
+            ->postJson('/api/auth/2fa/email/confirm', ['code' => $code]);
 
         $response->assertStatus(200);
         $this->assertNotNull(

@@ -1,13 +1,5 @@
 <?php
-/**
- * TwoFactorRecoveryTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Auth;
 
 use Illuminate\Support\Facades\Mail;
@@ -21,58 +13,29 @@ use Rivet\Tests\TestCase;
 /**
  * Covers recovery codes, the administrator reset command, and the
  * refusal of pending 'verify' tokens on enrollment routes.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
  */
 class TwoFactorRecoveryTest extends TestCase
 {
-    /**
-     * @return User
-     */
-    private function _createUser(): User
+    private function confirm(User $user, string $method = 'totp'): string
     {
-        return User::create([
-            'login'             => 'jdoe',
-            'email'             => 'jdoe@example.test',
-            'email_verified_at' => now(),
-            'password'          => 'Passw0rd!'
-        ]);
-    }
-
-    /**
-     * @param User   $user   The user
-     * @param string $method The method name
-     *
-     * @return string The TOTP secret
-     */
-    private function _confirm(User $user, string $method = 'totp'): string
-    {
-        $secret = (new Google2FA())->generateSecretKey();
+        $secret = (new Google2FA)->generateSecretKey();
 
         TwoFactorMethod::create([
             'user_id' => $user->id, 'method' => $method,
-            'secret' => $method === 'totp'? $secret: null, 'confirmed_at' => now()
+            'secret' => $method === 'totp' ? $secret : null, 'confirmed_at' => now(),
         ]);
 
         return $secret;
     }
 
-    /**
-     * @return array The login response data
-     */
-    private function _login(): array
+    private function login(): array
     {
         return $this->postJson('/api/auth/login', [
-            'login' => 'jdoe', 'password' => 'Passw0rd!'
+            'login' => 'jdoe', 'password' => 'Passw0rd!',
         ])->json('data');
     }
 
-    /**
-     * @return string A full Sanctum token
-     */
-    private function _bearer(User $user): string
+    private function bearer(User $user): string
     {
         return $user->createToken('test')->plainTextToken;
     }
@@ -80,22 +43,20 @@ class TwoFactorRecoveryTest extends TestCase
     /**
      * A pending 'verify' token only proves the password: it must not
      * allow enrolling a new method, which would bypass the second factor.
-     *
-     * @return void
      */
-    public function testAVerifyTokenCannotEnrollANewMethod(): void
+    public function test_a_verify_token_cannot_enroll_a_new_method(): void
     {
-        config([ 'two_factor.available_methods' => [ 'totp', 'email' ] ]);
+        config(['two_factor.available_methods' => ['totp', 'email']]);
         Mail::fake();
 
-        $user = $this->_createUser();
-        $this->_confirm($user, 'email');
-        $token = $this->_login()['pending_token'];
+        $user = $this->createUser();
+        $this->confirm($user, 'email');
+        $token = $this->login()['pending_token'];
 
-        $this->postJson('/api/auth/2fa/totp/setup', [ 'pending_token' => $token ])
+        $this->postJson('/api/auth/2fa/totp/setup', ['pending_token' => $token])
             ->assertStatus(401);
         $this->postJson('/api/auth/2fa/totp/confirm', [
-            'pending_token' => $token, 'code' => '000000'
+            'pending_token' => $token, 'code' => '000000',
         ])->assertStatus(401);
 
         $this->assertFalse(
@@ -105,18 +66,16 @@ class TwoFactorRecoveryTest extends TestCase
 
     /**
      * Requesting an email code still works with a 'verify' token.
-     *
-     * @return void
      */
-    public function testAVerifyTokenCanRequestAnEmailCode(): void
+    public function test_a_verify_token_can_request_an_email_code(): void
     {
         Mail::fake();
 
-        $user = $this->_createUser();
-        $this->_confirm($user, 'email');
+        $user = $this->createUser();
+        $this->confirm($user, 'email');
 
         $this->postJson('/api/auth/2fa/email/request-code', [
-            'pending_token' => $this->_login()['pending_token']
+            'pending_token' => $this->login()['pending_token'],
         ])->assertStatus(200);
 
         Mail::assertSent(BaseMail::class);
@@ -125,20 +84,18 @@ class TwoFactorRecoveryTest extends TestCase
     /**
      * The first confirmed method returns recovery codes once; the next
      * one returns none.
-     *
-     * @return void
      */
-    public function testRecoveryCodesAreReturnedOnTheFirstConfirmedMethodOnly(): void
+    public function test_recovery_codes_are_returned_on_the_first_confirmed_method_only(): void
     {
-        $user = $this->_createUser();
-        $bearer = $this->_bearer($user);
+        $user = $this->createUser();
+        $bearer = $this->bearer($user);
 
         $secret = $this->withHeader('Authorization', "Bearer {$bearer}")
             ->postJson('/api/auth/2fa/totp/setup')->json('data.secret');
 
         $response = $this->withHeader('Authorization', "Bearer {$bearer}")
             ->postJson('/api/auth/2fa/totp/confirm', [
-                'code' => (new Google2FA())->getCurrentOtp($secret)
+                'code' => (new Google2FA)->getCurrentOtp($secret),
             ]);
 
         $response->assertStatus(200);
@@ -150,10 +107,10 @@ class TwoFactorRecoveryTest extends TestCase
         $this->withHeader('Authorization', "Bearer {$bearer}")
             ->postJson('/api/auth/2fa/email/enable');
 
-        $code = (string) Mail::sent(BaseMail::class)->last()->code;
+        $code = (string) Mail::sent(BaseMail::class)->last()->viewData['code'];
 
         $response = $this->withHeader('Authorization', "Bearer {$bearer}")
-            ->postJson('/api/auth/2fa/email/confirm', [ 'code' => $code ]);
+            ->postJson('/api/auth/2fa/email/confirm', ['code' => $code]);
 
         $response->assertStatus(200);
         $this->assertNull($response->json('data.recovery_codes'));
@@ -161,23 +118,21 @@ class TwoFactorRecoveryTest extends TestCase
 
     /**
      * Forced enrollment returns the codes alongside the Sanctum token.
-     *
-     * @return void
      */
-    public function testForcedEnrollmentReturnsRecoveryCodesWithTheToken(): void
+    public function test_forced_enrollment_returns_recovery_codes_with_the_token(): void
     {
-        config([ 'two_factor.force_enrollment' => true ]);
+        config(['two_factor.force_enrollment' => true]);
 
-        $this->_createUser();
-        $token = $this->_login()['pending_token'];
+        $this->createUser();
+        $token = $this->login()['pending_token'];
 
         $secret = $this->postJson('/api/auth/2fa/totp/setup', [
-            'pending_token' => $token
+            'pending_token' => $token,
         ])->json('data.secret');
 
         $response = $this->postJson('/api/auth/2fa/totp/confirm', [
             'pending_token' => $token,
-            'code'          => (new Google2FA())->getCurrentOtp($secret)
+            'code' => (new Google2FA)->getCurrentOtp($secret),
         ]);
 
         $response->assertStatus(200);
@@ -188,25 +143,23 @@ class TwoFactorRecoveryTest extends TestCase
     /**
      * A recovery code completes login once, then is refused; the user
      * is warned by email.
-     *
-     * @return void
      */
-    public function testARecoveryCodeCompletesLoginOnce(): void
+    public function test_a_recovery_code_completes_login_once(): void
     {
         Mail::fake();
 
-        $user = $this->_createUser();
-        $this->_confirm($user);
+        $user = $this->createUser();
+        $this->confirm($user);
         $codes = app(TwoFactorService::class)
             ->generateRecoveryCodes($user);
 
-        $pending = $this->_login();
+        $pending = $this->login();
         $this->assertContains('recovery', $pending['methods']);
 
         $response = $this->postJson('/api/auth/2fa/verify', [
             'pending_token' => $pending['pending_token'],
-            'method'        => 'recovery',
-            'code'          => strtoupper($codes[0])
+            'method' => 'recovery',
+            'code' => strtoupper($codes[0]),
         ]);
 
         $response->assertStatus(200);
@@ -215,31 +168,29 @@ class TwoFactorRecoveryTest extends TestCase
         Mail::assertSent(BaseMail::class);
 
         $this->postJson('/api/auth/2fa/verify', [
-            'pending_token' => $this->_login()['pending_token'],
-            'method'        => 'recovery',
-            'code'          => $codes[0]
+            'pending_token' => $this->login()['pending_token'],
+            'method' => 'recovery',
+            'code' => $codes[0],
         ])->assertStatus(400);
     }
 
     /**
      * Regenerating requires the password and replaces the old codes.
-     *
-     * @return void
      */
-    public function testRegeneratingRecoveryCodesRequiresThePassword(): void
+    public function test_regenerating_recovery_codes_requires_the_password(): void
     {
-        $user = $this->_createUser();
-        $this->_confirm($user);
+        $user = $this->createUser();
+        $this->confirm($user);
         $old = app(TwoFactorService::class)
             ->generateRecoveryCodes($user);
-        $bearer = $this->_bearer($user);
+        $bearer = $this->bearer($user);
 
         $this->withHeader('Authorization', "Bearer {$bearer}")
-            ->postJson('/api/auth/2fa/recovery-codes', [ 'password' => 'wrong' ])
+            ->postJson('/api/auth/2fa/recovery-codes', ['password' => 'wrong'])
             ->assertStatus(400);
 
         $response = $this->withHeader('Authorization', "Bearer {$bearer}")
-            ->postJson('/api/auth/2fa/recovery-codes', [ 'password' => 'Passw0rd!' ]);
+            ->postJson('/api/auth/2fa/recovery-codes', ['password' => 'Passw0rd!']);
 
         $response->assertStatus(200);
         $this->assertCount(10, $response->json('data.recovery_codes'));
@@ -250,16 +201,14 @@ class TwoFactorRecoveryTest extends TestCase
 
     /**
      * Disabling the last method also removes the recovery codes.
-     *
-     * @return void
      */
-    public function testDisablingTheLastMethodRemovesRecoveryCodes(): void
+    public function test_disabling_the_last_method_removes_recovery_codes(): void
     {
-        $user = $this->_createUser();
-        $this->_confirm($user);
+        $user = $this->createUser();
+        $this->confirm($user);
         app(TwoFactorService::class)->generateRecoveryCodes($user);
 
-        $this->withHeader('Authorization', "Bearer {$this->_bearer($user)}")
+        $this->withHeader('Authorization', "Bearer {$this->bearer($user)}")
             ->deleteJson('/api/auth/2fa/totp')
             ->assertStatus(200);
 
@@ -268,17 +217,15 @@ class TwoFactorRecoveryTest extends TestCase
 
     /**
      * The reset command removes methods, codes and sessions.
-     *
-     * @return void
      */
-    public function testTheResetCommandClearsTwoFactorAndSessions(): void
+    public function test_the_reset_command_clears_two_factor_and_sessions(): void
     {
-        $user = $this->_createUser();
-        $this->_confirm($user);
+        $user = $this->createUser();
+        $this->confirm($user);
         app(TwoFactorService::class)->generateRecoveryCodes($user);
-        $this->_bearer($user);
+        $this->bearer($user);
 
-        $this->artisan('rivet:2fa:reset', [ 'login' => 'jdoe', '--force' => true ])
+        $this->artisan('rivet:2fa:reset', ['login' => 'jdoe', '--force' => true])
             ->assertExitCode(0);
 
         $this->assertSame(0, $user->twoFactorMethods()->count());

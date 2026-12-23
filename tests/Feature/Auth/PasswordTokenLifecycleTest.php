@@ -1,13 +1,5 @@
 <?php
-/**
- * PasswordTokenLifecycleTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Auth;
 
 use Illuminate\Support\Facades\Artisan;
@@ -19,55 +11,30 @@ use Rivet\Mail\BaseMail;
 use Rivet\Tests\TestCase;
 
 /**
- * PasswordTokenLifecycleTest
- *
  * Password creation/reset tokens (the 'tokens' table): validity,
  * purpose, single use, revocation, anti-enumeration and pruning.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
  */
 class PasswordTokenLifecycleTest extends TestCase
 {
-    /**
-     * @return User
-     */
-    private function _createUser(string $login = 'jdoe'): User
-    {
-        return User::create([
-            'login'             => $login,
-            'email'             => "{$login}@example.test",
-            'email_verified_at' => now(),
-            'password'          => 'OldPassw0rd!'
-        ]);
-    }
-
-    /**
-     * @return string The plain token
-     */
-    private function _token(User $user, string $purpose, $expires_at): string
+    private function token(User $user, string $purpose, $expires_at): string
     {
         $plain = Token::generateTokenString();
 
         $user->pwdTokens()->create([
-            'purpose'    => $purpose,
-            'name'       => "{$purpose}-test",
-            'token'      => $plain,
-            'expires_at' => $expires_at
+            'purpose' => $purpose,
+            'name' => "{$purpose}-test",
+            'token' => $plain,
+            'expires_at' => $expires_at,
         ]);
 
         return $plain;
     }
 
-    /**
-     * @return \Illuminate\Testing\TestResponse
-     */
-    private function _renew(string $plain, string $password = 'NewPassw0rd!')
+    private function renew(string $plain, string $password = 'NewPassw0rd!')
     {
         return $this->postJson("/api/auth/pwd/{$plain}", [
-            'password'              => $password,
-            'password_confirmation' => $password
+            'password' => $password,
+            'password_confirmation' => $password,
         ]);
     }
 
@@ -75,126 +42,107 @@ class PasswordTokenLifecycleTest extends TestCase
      * Regression: the old check only read the minutes component of the
      * interval, so a token expired for exactly N hours (and < 1 min)
      * was still accepted.
-     *
-     * @return void
      */
-    public function testATokenExpiredForWholeHoursIsRejected(): void
+    public function test_a_token_expired_for_whole_hours_is_rejected(): void
     {
-        $user = $this->_createUser();
-        $plain = $this->_token(
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $plain = $this->token(
             $user, Token::PURPOSE_PWD_FORGOT,
             now()->subHours(2)->subSeconds(30)
         );
 
-        $this->_renew($plain)->assertStatus(500);
+        $this->renew($plain)->assertStatus(500);
         $this->assertTrue(Hash::check('OldPassw0rd!', $user->fresh()->password));
     }
 
-    /**
-     * @return void
-     */
-    public function testATokenExpiredForAFewMinutesIsRejected(): void
+    public function test_a_token_expired_for_a_few_minutes_is_rejected(): void
     {
-        $user = $this->_createUser();
-        $plain = $this->_token(
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $plain = $this->token(
             $user, Token::PURPOSE_PWD_FORGOT, now()->subMinutes(3)
         );
 
-        $this->_renew($plain)->assertStatus(500);
+        $this->renew($plain)->assertStatus(500);
     }
 
     /**
      * A token of another purpose must never set a password.
-     *
-     * @return void
      */
-    public function testATokenWithAnotherPurposeCannotSetAPassword(): void
+    public function test_a_token_with_another_purpose_cannot_set_a_password(): void
     {
-        $user = $this->_createUser();
-        $plain = $this->_token($user, 'email_verify', now()->addHour());
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $plain = $this->token($user, 'email_verify', now()->addHour());
 
-        $this->_renew($plain)->assertStatus(500);
+        $this->renew($plain)->assertStatus(500);
         $this->assertTrue(Hash::check('OldPassw0rd!', $user->fresh()->password));
     }
 
-    /**
-     * @return void
-     */
-    public function testAPasswordCreationTokenSetsThePassword(): void
+    public function test_a_password_creation_token_sets_the_password(): void
     {
-        $user = $this->_createUser();
-        $plain = $this->_token(
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $plain = $this->token(
             $user, Token::PURPOSE_PWD_CREATE, now()->addHour()
         );
 
-        $this->_renew($plain)->assertStatus(200);
+        $this->renew($plain)->assertStatus(200);
         $this->assertTrue(Hash::check('NewPassw0rd!', $user->fresh()->password));
     }
 
     /**
      * A soft-deleted user cannot use a pending link.
-     *
-     * @return void
      */
-    public function testASoftDeletedUserCannotUseAPendingLink(): void
+    public function test_a_soft_deleted_user_cannot_use_a_pending_link(): void
     {
-        $user = $this->_createUser();
-        $plain = $this->_token(
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $plain = $this->token(
             $user, Token::PURPOSE_PWD_FORGOT, now()->addHour()
         );
         $user->delete();
 
-        $this->_renew($plain)->assertStatus(500);
+        $this->renew($plain)->assertStatus(500);
     }
 
     /**
      * A successful renewal revokes every pending password link and,
      * by default, every open session.
-     *
-     * @return void
      */
-    public function testASuccessfulRenewalRevokesOtherLinksAndSessions(): void
+    public function test_a_successful_renewal_revokes_other_links_and_sessions(): void
     {
-        $user = $this->_createUser();
+        $user = $this->createUser(password: 'OldPassw0rd!');
         $user->createToken('old-session');
-        $other = $this->_token($user, Token::PURPOSE_PWD_CREATE, now()->addHour());
-        $plain = $this->_token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
+        $other = $this->token($user, Token::PURPOSE_PWD_CREATE, now()->addHour());
+        $plain = $this->token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
 
-        $this->_renew($plain)->assertStatus(200);
+        $this->renew($plain)->assertStatus(200);
 
         $this->assertSame(0, $user->pwdTokens()->count());
         $this->assertSame(0, $user->tokens()->count());
-        $this->_renew($other, 'Another1!')->assertStatus(500);
+        $this->renew($other, 'Another1!')->assertStatus(500);
     }
 
-    /**
-     * @return void
-     */
-    public function testSessionsAreKeptWhenRevocationIsDisabled(): void
+    public function test_sessions_are_kept_when_revocation_is_disabled(): void
     {
-        config([ 'auth.pwd_reset_revokes_sessions' => false ]);
+        config(['auth.pwd_reset_revokes_sessions' => false]);
 
-        $user = $this->_createUser();
+        $user = $this->createUser(password: 'OldPassw0rd!');
         $user->createToken('old-session');
-        $plain = $this->_token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
+        $plain = $this->token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
 
-        $this->_renew($plain)->assertStatus(200);
+        $this->renew($plain)->assertStatus(200);
 
         $this->assertSame(1, $user->tokens()->count());
     }
 
     /**
      * Unknown login: same answer as a known one, and no email.
-     *
-     * @return void
      */
-    public function testForgotDoesNotRevealWhetherALoginExists(): void
+    public function test_forgot_does_not_reveal_whether_a_login_exists(): void
     {
-        $this->_createUser();
+        $this->createUser(password: 'OldPassw0rd!');
         Mail::fake();
 
-        $known = $this->postJson('/api/auth/pwd/forgot', [ 'login' => 'jdoe' ]);
-        $unknown = $this->postJson('/api/auth/pwd/forgot', [ 'login' => 'nobody' ]);
+        $known = $this->postJson('/api/auth/pwd/forgot', ['login' => 'jdoe']);
+        $unknown = $this->postJson('/api/auth/pwd/forgot', ['login' => 'nobody']);
 
         $known->assertStatus(200);
         $unknown->assertStatus(200);
@@ -204,44 +152,40 @@ class PasswordTokenLifecycleTest extends TestCase
 
     /**
      * Only the last "forgot password" link works.
-     *
-     * @return void
      */
-    public function testANewForgotRequestRevokesThePreviousLink(): void
+    public function test_a_new_forgot_request_revokes_the_previous_link(): void
     {
         Mail::fake();
 
-        $user = $this->_createUser();
+        $user = $this->createUser(password: 'OldPassw0rd!');
 
-        $this->postJson('/api/auth/pwd/forgot', [ 'login' => 'jdoe' ]);
-        $first = Mail::sent(BaseMail::class)->last()->token;
-        $this->postJson('/api/auth/pwd/forgot', [ 'login' => 'jdoe' ]);
-        $second = Mail::sent(BaseMail::class)->last()->token;
+        $this->postJson('/api/auth/pwd/forgot', ['login' => 'jdoe']);
+        $first = Mail::sent(BaseMail::class)->last()->viewData['token'];
+        $this->postJson('/api/auth/pwd/forgot', ['login' => 'jdoe']);
+        $second = Mail::sent(BaseMail::class)->last()->viewData['token'];
 
         $this->assertNotSame($first, $second);
         $this->assertSame(
-            1, $user->pwdTokens()->purpose(Token::PURPOSE_PWD_FORGOT)->count()
+            1, $user->pwdTokens()->forPurpose(Token::PURPOSE_PWD_FORGOT)->count()
         );
-        $this->_renew($first)->assertStatus(500);
-        $this->_renew($second)->assertStatus(200);
+        $this->renew($first)->assertStatus(500);
+        $this->renew($second)->assertStatus(200);
     }
 
     /**
      * The emailed expiry date is the real one, not the creation date.
-     *
-     * @return void
      */
-    public function testTheEmailShowsTheRealExpiryDate(): void
+    public function test_the_email_shows_the_real_expiry_date(): void
     {
         Mail::fake();
-        config([ 'auth.pwd_token_validity' => 30 ]);
+        config(['auth.pwd_token_validity' => 30]);
 
-        $this->_createUser();
-        $this->postJson('/api/auth/pwd/forgot', [ 'login' => 'jdoe' ]);
+        $this->createUser(password: 'OldPassw0rd!');
+        $this->postJson('/api/auth/pwd/forgot', ['login' => 'jdoe']);
 
         $this->assertEqualsWithDelta(
             now()->addMinutes(30)->getTimestamp(),
-            Mail::sent(BaseMail::class)->last()->token_expires_at->getTimestamp(),
+            Mail::sent(BaseMail::class)->last()->viewData['token_expires_at']->getTimestamp(),
             5
         );
     }
@@ -249,17 +193,15 @@ class PasswordTokenLifecycleTest extends TestCase
     /**
      * Regression: while the password was empty, EVERY save of the user
      * generated a new link and a new email.
-     *
-     * @return void
      */
-    public function testThePasswordCreationLinkIsSentOnlyOnce(): void
+    public function test_the_password_creation_link_is_sent_only_once(): void
     {
         Mail::fake();
-        config([ 'mail.is_forcing_password_creation' => true ]);
+        config(['mail.is_forcing_password_creation' => true]);
 
         $user = User::create([
             'login' => 'newbie', 'email' => 'newbie@example.test',
-            'email_verified_at' => now()
+            'email_verified_at' => now(),
         ]);
 
         $user->login = 'newbie2';
@@ -267,44 +209,39 @@ class PasswordTokenLifecycleTest extends TestCase
         $user->save();
 
         $this->assertSame(
-            1, $user->pwdTokens()->purpose(Token::PURPOSE_PWD_CREATE)->count()
+            1, $user->pwdTokens()->forPurpose(Token::PURPOSE_PWD_CREATE)->count()
         );
         $this->assertCount(
-            1, Mail::sent(BaseMail::class, fn ($mail) => isset($mail->token))
+            1, Mail::sent(BaseMail::class, fn ($mail) => isset($mail->viewData['token']))
         );
     }
 
     /**
      * Once the first link has expired, a new one can be sent.
-     *
-     * @return void
      */
-    public function testAnExpiredCreationLinkIsReplacedOnNextSave(): void
+    public function test_an_expired_creation_link_is_replaced_on_next_save(): void
     {
         Mail::fake();
-        config([ 'mail.is_forcing_password_creation' => true ]);
+        config(['mail.is_forcing_password_creation' => true]);
 
         $user = User::create([
             'login' => 'newbie', 'email' => 'newbie@example.test',
-            'email_verified_at' => now()
+            'email_verified_at' => now(),
         ]);
-        $user->pwdTokens()->update([ 'expires_at' => now()->subMinute() ]);
+        $user->pwdTokens()->update(['expires_at' => now()->subMinute()]);
 
         $user->save();
 
         $this->assertSame(
-            1, $user->pwdTokens()->purpose(Token::PURPOSE_PWD_CREATE)->valid()->count()
+            1, $user->pwdTokens()->forPurpose(Token::PURPOSE_PWD_CREATE)->valid()->count()
         );
         $this->assertSame(1, $user->pwdTokens()->count());
     }
 
-    /**
-     * @return void
-     */
-    public function testForceDeletingAUserRemovesItsTokens(): void
+    public function test_force_deleting_a_user_removes_its_tokens(): void
     {
-        $user = $this->_createUser();
-        $this->_token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $this->token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
 
         $user->forceDelete();
 
@@ -313,16 +250,14 @@ class PasswordTokenLifecycleTest extends TestCase
 
     /**
      * Expired tokens are removed by `model:prune`.
-     *
-     * @return void
      */
-    public function testExpiredTokensArePrunable(): void
+    public function test_expired_tokens_are_prunable(): void
     {
-        $user = $this->_createUser();
-        $this->_token($user, Token::PURPOSE_PWD_FORGOT, now()->subMinute());
-        $this->_token($user, Token::PURPOSE_PWD_CREATE, now()->addHour());
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $this->token($user, Token::PURPOSE_PWD_FORGOT, now()->subMinute());
+        $this->token($user, Token::PURPOSE_PWD_CREATE, now()->addHour());
 
-        Artisan::call('model:prune', [ '--model' => [ Token::class ] ]);
+        Artisan::call('model:prune', ['--model' => [Token::class]]);
 
         $this->assertSame(1, Token::count());
         $this->assertSame(Token::PURPOSE_PWD_CREATE, Token::first()->purpose);
@@ -330,13 +265,11 @@ class PasswordTokenLifecycleTest extends TestCase
 
     /**
      * Only the hash of the token is stored.
-     *
-     * @return void
      */
-    public function testOnlyTheTokenHashIsStored(): void
+    public function test_only_the_token_hash_is_stored(): void
     {
-        $user = $this->_createUser();
-        $plain = $this->_token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
+        $user = $this->createUser(password: 'OldPassw0rd!');
+        $plain = $this->token($user, Token::PURPOSE_PWD_FORGOT, now()->addHour());
 
         $stored = Token::first()->getAttributes()['token'];
 

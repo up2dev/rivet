@@ -1,13 +1,5 @@
 <?php
-/**
- * Two-factor secrets encryption migration file
- *
- * PHP Version 8.1
- *
- * @category Migration
- * @package  Rivet\Database\Migrations
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -20,8 +12,6 @@ return new class extends Migration
     /**
      * TOTP secrets are now stored encrypted (APP_KEY): widen the column
      * and encrypt any secret still stored in clear.
-     *
-     * @return void
      */
     public function up(): void
     {
@@ -36,25 +26,23 @@ return new class extends Migration
                 }
 
                 DB::table('user_two_factor_methods')->where('id', $row->id)
-                    ->update([ 'secret' => Crypt::encryptString($row->secret) ]);
+                    ->update(['secret' => Crypt::encryptString($row->secret)]);
             });
     }
 
     /**
      * Decrypt the secrets back to clear text.
-     *
-     * @return void
      */
     public function down(): void
     {
         DB::table('user_two_factor_methods')->whereNotNull('secret')
             ->orderBy('id')->each(function (object $row) {
-                if (!$this->isEncrypted($row->secret)) {
+                if (! $this->isEncrypted($row->secret)) {
                     return;
                 }
 
                 DB::table('user_two_factor_methods')->where('id', $row->id)
-                    ->update([ 'secret' => Crypt::decryptString($row->secret) ]);
+                    ->update(['secret' => Crypt::decryptString($row->secret)]);
             });
 
         Schema::table('user_two_factor_methods', function (Blueprint $table) {
@@ -64,10 +52,6 @@ return new class extends Migration
 
     /**
      * Whether a value is already an APP_KEY payload.
-     *
-     * @param string $value The stored value
-     *
-     * @return bool
      */
     private function isEncrypted(string $value): bool
     {

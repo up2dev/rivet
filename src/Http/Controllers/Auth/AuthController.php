@@ -1,156 +1,61 @@
 <?php
-/**
- * AuthController class file
- *
- * PHP Version 8.1
- *
- * @category Controller
- * @package  Rivet\Http\Controllers\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Http\Controllers\Auth;
 
-use Rivet\Http\Controllers\BaseController;
-use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
-use Laravel\Sanctum\NewAccessToken;
 use Rivet\Contracts\Auth\LoginChallenger;
 use Rivet\Data\Models\Auth\User;
-use Rivet\Exceptions\InvalidQueryFilterException;
+use Rivet\Http\Controllers\BaseController;
 use Rivet\Services\AccessTokenService;
-use Rivet\Support\ModelRelations;
 
-/**
- * AuthController
- *
- * @category Controller
- * @package  Rivet\Http\Controllers\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
 class AuthController extends BaseController
 {
     /**
-     * Method called by the /api/auth/login URL in POST.
-     *
-     * @param Request $request The request
-     *
-     * @return JsonResponse
+     * POST /auth/login
      */
     public function login(Request $request): JsonResponse
     {
-        $user_model = config('crud.user_model');
+        $user = User::findByLogin((string) $request->input('login'));
 
-        // Reading via config() rather than env() directly: env() calls
-        // outside of a config/*.php file return null as soon as
-        // `php artisan config:cache` has run (standard in production),
-        // which silently forced this into the case-insensitive branch
-        // in any cached-config production environment regardless of
-        // the IS_LOGIN_KS value actually set.
-        if (config('auth.login_case_sensitive')) {
-            $user = $user_model::where('login', $request->login);
-        } else {
-            $user = $user_model::where(DB::raw('LOWER(login)'), Str::lower($request->login));
+        if (is_null($user) || ! Hash::check((string) $request->input('password'), $user->password)) {
+            return $this->respond(trans('rivet::auth.failed'), 400);
         }
 
-        $relations = empty($relations)? config('query.relations', []): $relations;
-
-        foreach ($relations as $relation) {
-            if (!ModelRelations::pathExists(new $user_model(), $relation)) {
-                throw InvalidQueryFilterException::unknownRelation($relation);
-            }
-
-            $user->with($relation);
+        if (! $user->is_active) {
+            return $this->respond(trans('rivet::auth.inactive'), 400);
         }
 
-        $user = $user->first();
-
-        if (
-            !$user || !is_null($user->deleted_at) ||
-            !Hash::check($request->password, $user->password)
-        ) {
-            $this->setResponse(trans('rivet::auth.failed'), 400);
-        } elseif (!$user->is_active) {
-            $this->setResponse(trans('rivet::auth.inactive'), 400);
-        } elseif (
-            config('auth.is_mail_locked') && is_null($user->email_verified_at)
-        ) {
-            $this->setResponse(trans('rivet::auth.email'), 400);
-        } else {
-            if (app()->bound(LoginChallenger::class)) {
-                $challenge = app(LoginChallenger::class)->challenge($user, $request);
-
-                if (!is_null($challenge)) {
-                    return $challenge;
-                }
-            }
-
-            $this->setResponse(app(AccessTokenService::class)->issue($user, $request));
+        if (config('auth.is_mail_locked') && is_null($user->email_verified_at)) {
+            return $this->respond(trans('rivet::auth.email'), 400);
         }
 
-        return $this->response->format();
+        $challenge = app()->bound(LoginChallenger::class)
+            ? app(LoginChallenger::class)->challenge($user, $request)
+            : null;
+
+        return $challenge ?? $this->respond(app(AccessTokenService::class)->issue($user, $request));
     }
 
     /**
-     * Method called by the /api/auth/refresh URL in GET.
-     *
-     * @param Request $request The request
-     *
-     * @return JsonResponse
+     * GET /auth/refresh
      */
     public function refresh(Request $request): JsonResponse
     {
         $user = $request->user();
-
         $user->currentAccessToken()->delete();
 
-        // Same expiration rules as login (expiration_override included).
-        $this->setResponse(
-            app(AccessTokenService::class)->issue($user, $request, false)
-        );
-
-        return $this->response->format();
+        return $this->respond(app(AccessTokenService::class)->issue($user, $request, false));
     }
 
     /**
-     * Method called by the /api/auth/logout URL in GET.
-     *
-     * @param Request $request The request
-     *
-     * @return JsonResponse
+     * GET /auth/logout
      */
     public function logout(Request $request): JsonResponse
     {
         $request->user()->currentAccessToken()->delete();
-        $this->setResponse(trans('rivet::auth.logout'));
 
-        return $this->response->format();
-    }
-
-    /**
-     * Helper function to format the response with the token.
-     *
-     * @deprecated 1.3.0 Use AccessTokenService::issue() instead.
-     *
-     * @param NewAccessToken $token The token
-     *
-     * @return array
-     */
-    protected function setTokenBody(NewAccessToken $token, ?User $user = null): array
-    {
-        return [
-            'token'      => $token->plainTextToken,
-            'token_type' => 'bearer',
-            'expires_at' => (
-                is_null($token->accessToken->expires_at)? null: (
-                    new \DateTime($token->accessToken->expires_at)
-                )->format('Y-m-d\TH:i:s.u\Z')
-                // 2022-11-16T13:18:20.000000Z
-                // 2022-11-16T13:30:54.000000Z
-            ),
-            'user'       => (is_null($user)? auth()->user(): $user)
-        ];
+        return $this->respond(trans('rivet::auth.logout'));
     }
 }

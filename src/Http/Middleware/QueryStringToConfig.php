@@ -1,320 +1,148 @@
 <?php
-/**
- * QueryStringToConfig class file
- *
- * PHP Version 8.1
- *
- * @category Middleware
- * @package  Rivet\Http\Middleware
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
 use Rivet\Data\QueryContext;
+use Rivet\Exceptions\InvalidQueryFilterException;
 
 /**
- * Parses ?filters=/?sort=/?with=/?page=/?limit=/?distinct= (or the
- * equivalent QUERY-method body) into a QueryContext for the current
- * request, and mirrors the same values into config('query.*')/
- * config('paginator.*') for backward compatibility.
+ * Parses ?filters=, ?sort=, ?with= and ?distinct= into the request's
+ * QueryContext, and applies ?page= and ?limit= to the paginator config.
  *
- * @category Middleware
- * @package  Rivet\Http\Middleware
- * @license  https://opensource.org/licenses/MIT MIT License
+ * The parameters may also come from the body (HTTP QUERY method, RFC 10008).
  */
 class QueryStringToConfig
 {
-    /**
-     * Built fresh on every request - never carried over from a
-     * previous one, unlike config('query.*').
-     *
-     * @var QueryContext
-     */
-    private QueryContext $context;
-
-    /**
-     * Handle an incoming request.
-     *
-     * @param Request  $request The request to validate
-     * @param \Closure $next    The controller method passed in routes
-     *
-     * @return mixed
-     */
     public function handle(Request $request, Closure $next): mixed
     {
-        // Attached to this request specifically, before any parsing
-        // below - CRUD::setQuery() reads it via $request->attributes.
-        $this->context = new QueryContext();
-        $request->attributes->set('query_context', $this->context);
+        $context = new QueryContext;
 
-        // input() merges the URL query string with the request body,
-        // so this also supports the HTTP QUERY method (RFC 10008),
-        // whose parameters arrive in the body rather than the URL.
-        if (!is_null($request->input('page'))) {
-            config(
-                [ 'paginator.page' => intval($request->input('page')) ]
-            );
+        foreach (['page', 'limit'] as $key) {
+            if (! is_null($request->input($key))) {
+                config(["paginator.{$key}" => (int) $request->input($key)]);
+            }
         }
 
-        if (!is_null($request->input('limit'))) {
-            config(
-                [ 'paginator.limit' => intval($request->input('limit')) ]
-            );
-        }
+        $context->distinct = (bool) (int) $request->input('distinct', config('query.distinct'));
+        $context->orderBy = $this->parseSort((string) $request->input('sort'));
+        $context->conditions = $this->parseFilters((string) $request->input('filters'));
+        $context->relations = array_values(array_filter(
+            explode(':', (string) $request->input('with'))
+        ));
 
-        if (!is_null($request->input('sort'))) {
-            $this->_formatOrderBy($request->input('sort'));
-        }
-
-        if (!is_null($request->input('filters'))) {
-            $this->_formatFilters($request->input('filters'));
-        }
-
-        if (!is_null($request->input('distinct'))) {
-            $this->context->distinct = (bool) intval($request->input('distinct'));
-
-            config(
-                [ 'query.distinct' => intval($request->input('distinct')) ]
-            );
-        }
-
-        if (!is_null($request->input('with'))) {
-            $this->_formatRelations($request->input('with'));
-        }
+        $request->attributes->set('query_context', $context);
 
         return $next($request);
     }
 
     /**
-     * Extract the order by raw string and add it to global config
-     *
-     * @param string $qstring The sort query param
-     *
-     * @return void
+     * 'name.asc,author.name.desc' => [ [ 'attribute' => [ 'name' ], 'order' => 'asc' ], ... ]
      */
-    private function _formatOrderBy(string $qstring): void
+    private function parseSort(string $sort): array
     {
-        $orders = explode(',', $qstring);
+        $orders = [];
 
-        foreach ($orders as $key => $order) {
-            if ($order !== '') {
-                $order = explode('.', $order);
-                $suffix = 'asc';
+        foreach (array_filter(explode(',', $sort)) as $attribute) {
+            $attribute = explode('.', $attribute);
+            $order = 'asc';
 
-                if (in_array(strtolower($order[count($order) - 1]), [ 'asc', 'desc' ])) {
-                    $suffix = strtolower($order[count($order) - 1]);
-                    unset($order[count($order) - 1]);
-                }
-
-                $this->context->orderBy[$key] = [
-                    'attribute' => $order, 'order' => $suffix
-                ];
-
-                config(
-                    [
-                        "query.order_by.{$key}" => [
-                            'attribute' => $order, 'order' => $suffix
-                        ]
-                    ]
-                );
+            if (in_array(strtolower(end($attribute)), ['asc', 'desc'])) {
+                $order = strtolower(array_pop($attribute));
             }
+
+            $orders[] = ['attribute' => $attribute, 'order' => $order];
         }
 
-        // Explicit default: a present-but-empty ?sort= (e.g. '?sort='
-        // or '?sort=,,,') never enters the loop above, leaving
-        // 'query.order_by' unset - count(null) would throw.
-        if (count(config('query.order_by', [])) > 0) {
-            config([ 'query.sort' => $qstring ]);
-        }
+        return $orders;
     }
 
     /**
-     * Extract the filters raw string and add it to global config
-     *
-     * @param string $qstring The filters query param
-     *
-     * @return void
+     * Turn a filters string into nested conditions: each top-level [group]
+     * is parsed recursively, the text around it is a flat list of conditions.
      */
-    private function _formatFilters(string $qstring): void
+    private function parseFilters(string $filters): array
     {
-        $this->context->conditions = $this->_filtersParser($qstring);
-
-        config(
-            [ 'query.conditions' => $this->context->conditions ]
-        );
-
-        if (count(config('query.conditions')) > 0) {
-            config([ 'query.sort' => $qstring ]);
+        if ($filters === '') {
+            return [];
         }
-    }
 
-    /**
-     * Change a filters string into nested arrays of conditions
-     *
-     * @param string $qstring The filters query to parse
-     *
-     * @return void
-     */
-    private function _filtersParser(string $qstring): array
-    {
-        // Dense, bracket/regex-based parsing - see _getBraketsPositions()
-        // and _conditionsParser() below for the two halves of it.
         $conditions = [];
-        $brakets = $this->_getBraketsPositions($qstring);
+        $offset = 0;
 
-        if (count($brakets) === 0) {
-            $conditions = array_merge(
-                $conditions, $this->_conditionsParser($qstring)
-            );
+        foreach ($this->findGroups($filters) as [$opening, $closing]) {
+            // Drop the "|n|" or "|u|" that precedes the bracket.
+            $before = substr($filters, $offset, max(0, $opening - 3 - $offset));
+
+            if ($before !== '') {
+                $conditions = array_merge($conditions, $this->parseConditions($before));
+            }
+
+            $conditions[] = [
+                'bitwise' => $opening === 0 ? 'n' : $filters[$opening - 2],
+                'conditions' => $this->parseFilters(
+                    substr($filters, $opening + 1, $closing - $opening - 1)
+                ),
+            ];
+            $offset = $closing + 1;
         }
 
-        foreach ($brakets as $key => $br) {
-            $start = ($key === 0)? 0: $brakets[$key - 1]['closing'] + 1;
-            $close = $br['opening'] - 3;
+        $after = substr($filters, $offset);
 
-            if ($close - $start > 0) {
-                $conditions = array_merge(
-                    $conditions,
-                    $this->_conditionsParser(
-                        substr($qstring, $start, $close)
-                    )
-                );
+        return $after === ''
+            ? $conditions
+            : array_merge($conditions, $this->parseConditions($after));
+    }
+
+    /**
+     * Positions of the top-level brackets, nested ones ignored.
+     *
+     * @return array<int, array{int, int}>
+     */
+    private function findGroups(string $filters): array
+    {
+        $groups = [];
+        $depth = 0;
+        $opening = 0;
+
+        foreach (str_split($filters) as $position => $char) {
+            if ($char === '[' && $depth++ === 0) {
+                $opening = $position;
+            } elseif ($char === ']' && $depth > 0 && --$depth === 0) {
+                $groups[] = [$opening, $position];
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
+     * 'name:lk(foo)|u|id:eq(1)' => one entry per condition.
+     */
+    private function parseConditions(string $filters): array
+    {
+        $conditions = [];
+        $parts = preg_split('/\|(u|n|\\\)\|/', $filters, -1, PREG_SPLIT_DELIM_CAPTURE);
+
+        // $parts alternates conditions and the operators between them.
+        for ($i = 0; $i < count($parts); $i += 2) {
+            if ($parts[$i] === '') {
+                continue;
             }
 
-            $start = $br['opening'] + 1;
-            $close = $br['closing'] - $br['opening'] - 1;
+            if (! preg_match('/^(.*?):(.*?)\((.*)\)$/s', $parts[$i], $match)) {
+                throw InvalidQueryFilterException::malformed($parts[$i]);
+            }
 
-            $conditions[count($conditions)] = [
-                'bitwise'    => (
-                    $br['opening'] === 0
-                )? 'n': $qstring[$br['opening'] - 2],
-                'conditions' => $this->_filtersParser(
-                    substr($qstring, $start, $close)
-                )
+            $conditions[] = [
+                'bitwise' => $i === 0 ? 'n' : $parts[$i - 1],
+                'target' => $match[1],
+                'operator' => $match[2],
+                'value' => $match[3],
             ];
-
-            if (
-                $key === count($brakets) - 1 &&
-                $br['closing'] + 1 !== strlen($qstring)
-            ) {
-                $conditions = array_merge(
-                    $conditions,
-                    $this->_conditionsParser(
-                        substr($qstring, $br['closing'] + 1)
-                    )
-                );
-            }
         }
 
         return $conditions;
-    }
-
-    /**
-     * Retrive the opening and corresponding closing brakets in a string
-     * without considering nested ones.
-     *
-     * @param string $str The string to analyze
-     *
-     * @return array
-     */
-    private function _getBraketsPositions(string $str): array
-    {
-        $opened = 0;
-        $brakets = [];
-
-        foreach (str_split($str) as $key => $char) {
-            if ($char === '[') {
-                $opened++;
-
-                if ($opened === 1) {
-                    $brakets[] = [ 'opening' => $key ];
-                }
-            }
-
-            if ($char === ']' && $opened >= 1) {
-                if ($opened === 1) {
-                    $brakets[count($brakets) - 1]['closing'] = $key;
-                }
-
-                $opened--;
-            }
-        }
-
-        return $brakets;
-    }
-
-    /**
-     * Change a filters string into an array of conditions
-     *
-     * @param string $qstring The filters query to parse
-     *
-     * @return array
-     */
-    private function _conditionsParser(string $qstring): array
-    {
-        $filters = explode(
-            '|separator|', preg_replace('/\|(u|n|\\\)\|/', '|separator|$1:', $qstring)
-        );
-
-        if ($filters[0] === '') {
-            array_shift($filters);
-        }
-
-        foreach ($filters as $key => $filter) {
-            $filter = explode(
-                '|separator|',
-                preg_replace(
-                    '/(^(u)\:|^(n)\:|^)(.*?)\:(.*?)\((.*?)\)$/',
-                    '$2$3|separator|$4|separator|$5($6)',
-                    $filter
-                )
-            );
-            $filter[2] = explode(
-                '(', $filter[2], 2
-            );
-
-            $filters[$key] = [
-                'bitwise'  => ($filter[0] === '')? 'n': $filter[0],
-                'target'   => $filter[1],
-                'operator' => $filter[2][0],
-                'value'    => substr($filter[2][1], 0, -1)
-            ];
-        }
-
-        return $filters;
-    }
-
-    /**
-     * Extract the relations raw string and add it to global config
-     *
-     * @param string $qstring The relations to load
-     *
-     * @return void
-     */
-    private function _formatRelations(string $qstring): void
-    {
-        $this->context->relations = $this->_relationsParser($qstring);
-
-        config(
-            [ 'query.relations' => $this->context->relations ]
-        );
-
-        if (count(config('query.relations')) > 0) {
-            config([ 'query.with' => $qstring ]);
-        }
-    }
-
-    /**
-     * Change a with string into array of relations
-     *
-     * @param string $qstring The with query to parse
-     *
-     * @return void
-     */
-    private function _relationsParser(string $qstring): array
-    {
-        return explode(':', $qstring);
     }
 }

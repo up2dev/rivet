@@ -1,98 +1,59 @@
 <?php
-/**
- * LogTrait class file
- *
- * PHP Version 8.1
- *
- * @category Model
- * @package  Rivet\Data\Models
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Rivet\Data\Models\Auth\User;
 use Rivet\Data\Models\Log\Log;
+use Rivet\Support\Journal;
 
 /**
- * LogTrait
- *
- * @category Model
- * @package  Rivet\Data\Models
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Journals the creation, update and deletion of the models with a $log_uid.
  */
 trait LogTrait
 {
-    /**
-     * Boot the trait
-     *
-     * @return void
-     */
     protected static function bootLogTrait(): void
     {
-        // retrieved, creating, created, updating, updated, saving, saved, deleting, deleted, trashed, forceDeleted, restoring, restored, and replicating.
-        static::created(function (Model $model) {
-            if (config('logs.is_logged') && !is_null($model->log_uid)) {
-                $log = new Log();
-
-                $log->code = 'DB-CREATED';
-                $log->data = $model;
-                $log->save();
-            }
-        });
-
-        static::updated(function (Model $model) {
-            if (config('logs.is_logged') && !is_null($model->log_uid)) {
-                $log = new Log();
-
-                $log->code = 'DB-UPDATED';
-                $log->data = $model;
-                $log->save();
-            }
-        });
-
+        static::created(fn (Model $model) => self::logEvent('DB-CREATED', $model));
+        static::updated(fn (Model $model) => self::logEvent('DB-UPDATED', $model));
         static::deleted(function (Model $model) {
-            if (config('logs.is_logged') && !is_null($model->log_uid)) {
-                $log = new Log();
+            self::logEvent('DB-DELETED', $model);
 
-                $log->code = 'DB-DELETED';
-                $log->data = $model;
-                $log->save();
+            if ($model instanceof User && Journal::isEnabled()) {
+                self::anonymizeLogs($model);
+            }
+        });
+    }
 
-                if ($model instanceof User) {
-                    // dump(Log::where(
-                    //     'data.body.data.id', $model->id
-                    // )->get()->toArray());
-                    $logs = Log::where(
-                        'data.uid', 'LIKE', '%User%'
-                    )->where('data.attributes.id', $model->id)->get();
+    private static function logEvent(string $code, Model $model): void
+    {
+        if (! is_null($model->log_uid)) {
+            Journal::record($code, $model);
+        }
+    }
 
-                    foreach ($logs as $log) {
-                        $data = $log->data;
+    /**
+     * Replace the login and email of a deleted user in its past entries by
+     * the values left by BaseModelTrait.
+     */
+    private static function anonymizeLogs(User $user): void
+    {
+        $logs = Log::where('data.uid', 'LIKE', '%User%')
+            ->where('data.attributes.id', $user->id)->get();
 
-                        if (array_key_exists('login', $data['attributes'])) {
-                            $data['attributes']['login'] = $model->login;
-                        }
+        foreach ($logs as $log) {
+            $data = $log->data;
 
-                        if (array_key_exists('email', $data['attributes'])) {
-                            $data['attributes']['email'] = $model->email;
-                        }
-
-                        if (array_key_exists('original', $data)) {
-                            if (array_key_exists('login', $data['original'])) {
-                                $data['original']['login'] = $model->login;
-                            }
-
-                            if (array_key_exists('email', $data['original'])) {
-                                $data['original']['email'] = $model->email;
-                            }
-                        }
-
-                        $log->data = $data;
-                        $log->save();
+            foreach (['attributes', 'original'] as $state) {
+                foreach (['login', 'email'] as $field) {
+                    if (isset($data[$state][$field])) {
+                        $data[$state][$field] = $user->$field;
                     }
                 }
             }
-        });
+
+            $log->data = $data;
+            $log->save();
+        }
     }
 }

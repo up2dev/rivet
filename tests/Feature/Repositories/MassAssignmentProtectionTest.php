@@ -1,50 +1,22 @@
 <?php
-/**
- * MassAssignmentProtectionTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Repositories
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Repositories;
 
-use Rivet\Tests\TestCase;
 use Rivet\Tests\Fixtures\Repositories\WidgetRepository;
+use Rivet\Tests\TestCase;
 
 /**
- * MassAssignmentProtectionTest
- *
- * Before the fix, CRUD::defaultRegister() wrote any field whose name
- * matched an existing DB column directly onto the model
- * ($this->model->$field = $value), bypassing $fillable entirely. A
- * client could set any existing column as long as the route's
- * Validator didn't happen to reject that field name.
- *
- * RED (against the pre-fix code): both tests below would fail -
- * 'secret_internal_flag' would end up written to the database despite
- * not being declared $fillable on Widget.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Repositories
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Only the $fillable columns can be written by the client.
  */
 class MassAssignmentProtectionTest extends TestCase
 {
-    /**
-     * A field that exists as a DB column but isn't declared $fillable
-     * must be silently ignored, not written.
-     *
-     * @return void
-     */
-    public function testItIgnoresFieldsNotDeclaredFillableOnCreate(): void
+    public function test_it_ignores_fields_not_declared_fillable_on_create(): void
     {
-        $repo = new WidgetRepository();
+        $repo = new WidgetRepository;
 
         $repo->create([
-            'name'                  => 'Acme Widget',
-            'secret_internal_flag'  => 'should-not-be-writable'
+            'name' => 'Acme Widget',
+            'secret_internal_flag' => 'should-not-be-writable',
         ]);
 
         $model = $repo->getModel();
@@ -52,50 +24,36 @@ class MassAssignmentProtectionTest extends TestCase
         $this->assertSame('Acme Widget', $model->name);
         $this->assertNull($model->secret_internal_flag);
         $this->assertDatabaseHas('widgets', [
-            'name'                 => 'Acme Widget',
-            'secret_internal_flag' => null
+            'name' => 'Acme Widget',
+            'secret_internal_flag' => null,
         ]);
     }
 
-    /**
-     * The fix must not break legitimate writes to fields that ARE
-     * declared $fillable - this is the test that would have caught an
-     * overly broad fix (e.g. blocking everything).
-     *
-     * @return void
-     */
-    public function testItStillWritesDeclaredFillableFieldsOnUpdate(): void
+    public function test_it_still_writes_declared_fillable_fields_on_update(): void
     {
-        $repo = new WidgetRepository();
-        $repo->create([ 'name' => 'Original' ]);
+        $repo = new WidgetRepository;
+        $repo->create(['name' => 'Original']);
         $id = $repo->getModel()->id;
 
-        $repo->update([ 'name' => 'Renamed' ], $id);
+        $repo->update(['name' => 'Renamed'], $id);
 
         $this->assertSame('Renamed', $repo->getModel()->fresh()->name);
     }
 
-    /**
-     * Same protection must hold for massCreate(), which loops over
-     * create() internally - guards against a fix applied only to the
-     * single-item path.
-     *
-     * @return void
-     */
-    public function testMassCreateAlsoIgnoresNonFillableFields(): void
+    public function test_mass_create_also_ignores_non_fillable_fields(): void
     {
-        $repo = new WidgetRepository();
+        $repo = new WidgetRepository;
 
         $repo->massCreate([
-            [ 'name' => 'One', 'secret_internal_flag' => 'x' ],
-            [ 'name' => 'Two', 'secret_internal_flag' => 'y' ]
+            ['name' => 'One', 'secret_internal_flag' => 'x'],
+            ['name' => 'Two', 'secret_internal_flag' => 'y'],
         ]);
 
         $this->assertDatabaseHas('widgets', [
-            'name' => 'One', 'secret_internal_flag' => null
+            'name' => 'One', 'secret_internal_flag' => null,
         ]);
         $this->assertDatabaseHas('widgets', [
-            'name' => 'Two', 'secret_internal_flag' => null
+            'name' => 'Two', 'secret_internal_flag' => null,
         ]);
     }
 }

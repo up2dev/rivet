@@ -9,5 +9,5 @@ return [
     'disabled' => 'Two-factor method disabled.',
     'last_method' => 'Two-factor authentication is mandatory: enable another method before disabling this one.',
     'invalid_password' => 'Invalid password.',
-    'no_method' => 'Enable a two-factor method first.'
+    'no_method' => 'Enable a two-factor method first.',
 ];

@@ -1,37 +1,20 @@
 <?php
-/**
- * BaseMailConfigTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Mailing
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Mailing;
 
-use Rivet\Tests\TestCase;
 use Rivet\Mail\BaseMail;
+use Rivet\Tests\TestCase;
 
 /**
- * Regression guard for BaseMail reading its from-address/app-name via
- * config() rather than env(): env() calls outside config/*.php return
- * null once `php artisan config:cache` has run in production.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Mailing
- * @license  https://opensource.org/licenses/MIT MIT License
+ * The sender and the default subject come from the configuration.
  */
 class BaseMailConfigTest extends TestCase
 {
-    /**
-     * @return void
-     */
-    public function testFromAddressComesFromConfigNotEnvDirectly(): void
+    public function test_from_address_comes_from_config_not_env_directly(): void
     {
         config([
             'mail.from.address' => 'configured@example.test',
-            'mail.from.name'    => 'Configured Sender'
+            'mail.from.name' => 'Configured Sender',
         ]);
 
         $mail = new BaseMail('rivet::emails.default', []);
@@ -43,15 +26,12 @@ class BaseMailConfigTest extends TestCase
         $this->assertSame('Configured Sender', $envelope->from->name);
     }
 
-    /**
-     * @return void
-     */
-    public function testDefaultSubjectUsesConfiguredAppName(): void
+    public function test_default_subject_uses_configured_app_name(): void
     {
         config([
-            'app.name'           => 'My Configured App',
-            'mail.from.address'  => 'configured@example.test',
-            'mail.from.name'     => 'Configured Sender'
+            'app.name' => 'My Configured App',
+            'mail.from.address' => 'configured@example.test',
+            'mail.from.name' => 'Configured Sender',
         ]);
 
         $mail = new BaseMail('rivet::emails.default', []);

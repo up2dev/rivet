@@ -1,32 +1,16 @@
-# Dependencies (a library's own lock file isn't committed - consumers
-# resolve their own versions; /vendor is always build output)
 /vendor
+/build
+/test-results
 composer.lock
 composer.phar
-
-# Test output
-/test-results
-.phpunit.cache
-.phpunit.result.cache
-/build
-
-# Local environment
+docker-compose.override.yml
 .env
 .env.*
 !.env.example
-
-# IDE / editor
+.phpunit.cache
+.phpunit.result.cache
 .idea
 .vscode
-*.sublime-project
-*.sublime-workspace
-
-# OS
 .DS_Store
 Thumbs.db
-
-# Logs
 *.log
-
-# Docker local overrides
-docker-compose.override.yml

@@ -1,139 +1,75 @@
 <?php
-/**
- * FileController class file
- *
- * PHP Version 8.1
- *
- * @category Controller
- * @package  Rivet\Http\Controllers\Storage
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Http\Controllers\Storage;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Rivet\Data\Models\Storage\File as StorageFile;
+use Rivet\Data\Models\Storage\File;
 use Rivet\Http\Controllers\BaseController;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
-/**
- * FileController
- *
- * @category Controller
- * @package  Rivet\Http\Controllers\Storage
- * @license  https://opensource.org/licenses/MIT MIT License
- */
 class FileController extends BaseController
 {
     /**
-     * Method called by the /storage/file/upload URL in DELETE.
-     *
-     * @param Request $request The request
-     *
-     * @return JsonResponse
+     * Receive a chunk of a file ('meta', 'order', 'chunk'), and create the
+     * file with the last one.
      */
-	public function upload(Request $request): JsonResponse
-	{
+    public function upload(Request $request): JsonResponse
+    {
         $meta = $request->input('meta');
+        $received = File::chunk(
+            $meta['name'], (int) $request->input('order'), $request->file('chunk')
+        );
 
-        $this->setResponse(trans('rivet::storage.up_progress'), 200);
-
-        if (
-            StorageFile::chunk(
-                $meta['name'],
-                $request->input('order'),
-                $request->file('chunk')
-            ) === intval($meta['length'])
-        ) {
-            $file = StorageFile::build(
-                $meta['name'], $meta['length']
-            );
-            $file['media_uid'] = $meta['media_uid'];
-            $file['extension'] = $meta['extension'];
-
-            $this->setResponse(
-                $this->repo->create($file), 201
-            );
+        if ($received < (int) $meta['length']) {
+            return $this->respond(trans('rivet::storage.up_progress'));
         }
 
-        return $this->response->format();
-	}
+        return $this->respond($this->repo()->create([
+            ...File::build($meta['name'], (int) $meta['length']),
+            'media_uid' => $meta['media_uid'],
+            'extension' => $meta['extension'],
+        ]), 201);
+    }
 
     /**
-     * Method called by the /storage/file/upload URL in DELETE.
+     * Show or download a file. Images accept 'width', 'height', 'croped' and
+     * 'quality'.
      *
-     * @param int     $token   The file token
-     * @param int     $action  The stream action (show|down)
-     * @param Request $request The request
-     *
-     * @return BinaryFileResponse|JsonResponse
+     * @param  string  $action  'show' or 'down'
      */
-	public function stream(
+    public function stream(
         string $token, string $action, Request $request
-    ): BinaryFileResponse|JsonResponse
-	{
-        $file = StorageFile::firstWhere('token', 'LIKE', $token);
-        $is_errored = false;
+    ): BinaryFileResponse|JsonResponse {
+        $file = File::firstWhere('token', $token);
 
-        if (array_key_exists('width', $request->all())) {
-            $width = intval($request->all()['width']);
-            $file->setWidth($width);
+        if (is_null($file)) {
+            return $this->respond(null);
+        }
 
-            if (
-                (
-                    !is_null($file->media->min_width) &&
-                    $file->media->min_width > $width
-                ) || (
-                    !is_null($file->media->max_width) &&
-                    $file->media->max_width < $width
-                )
-            ) {
-                $is_errored = true;
-
-                $this->setResponse(trans('rivet::storage.wrong_width'), 400);
+        foreach (['width', 'height'] as $dimension) {
+            if (! $request->filled($dimension)) {
+                continue;
             }
-        }
 
-        if (array_key_exists('height', $request->all())) {
-            $height = intval($request->all()['height']);
-            $file->setHeight($height);
+            $value = $request->integer($dimension);
+            $min = $file->media->{"min_{$dimension}"} ?? 1;
+            $max = $file->media->{"max_{$dimension}"} ?? $value;
 
-            if (
-                (
-                    !is_null($file->media->min_height) &&
-                    $file->media->min_height > $height
-                ) || (
-                    !is_null($file->media->max_height) &&
-                    $file->media->max_height < $height
-                )
-            ) {
-                $is_errored = true;
-
-                $this->setResponse(trans('rivet::storage.wrong_height'), 400);
+            if ($value < $min || $value > $max) {
+                return $this->respond(trans("rivet::storage.wrong_{$dimension}"), 400);
             }
+
+            $file->{'set'.ucfirst($dimension)}($value);
         }
 
-        if (array_key_exists('croped', $request->all())) {
-            $file->setIsCroped(boolval($request->all()['croped']));
-        }
+        $file->setIsCroped($request->boolean('croped', true));
+        $file->setQuality(min(100, max(1, $request->integer('quality', 95))));
 
-        if (array_key_exists('quality', $request->all())) {
-            $file->setQuality(intval($request->all()['quality']));
-        }
+        $path = $file->variation_absolute_path;
 
-        if (!$is_errored) {
-            $this->setResponse($file->variation_absolute_path, 200);
-
-            if ($action === 'down') {
-                $this->response->setHeader(
-                    'Content-Disposition',
-                    "attachment; filename=\"{$file->name}.{$file->extension}\""
-                );
-                // header("Content-Transfer-Encoding: Binary");
-                // header("Content-Length:".filesize($attachment_location));
-            }
-        }
-
-        return $this->response->format();
-	}
+        return $action === 'down'
+            ? response()->download($path, "{$file->name}.{$file->extension}")
+            : response()->file($path);
+    }
 }

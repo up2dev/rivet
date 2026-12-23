@@ -1,0 +1,13 @@
+<?php
+
+namespace App\Data\Repositories;
+
+use Rivet\Data\Repositories\CRUD;
+
+class {{ model }}Repository extends CRUD
+{
+    /**
+     * Keys usable in ?filters=. Remove those the API should not expose.
+     */
+    protected $filters = {{ filters }};
+}

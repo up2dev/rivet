@@ -9,14 +9,20 @@
         }
     ],
     "require": {
-        "php": "^8.3",
-        "laravel/framework": "^12.0|^13.0",
+        "php": "^8.4",
+        "laravel/framework": "^13.0",
         "laravel/sanctum": "^4.0",
         "pragmarx/google2fa": "^8.0|^9.0"
     },
     "require-dev": {
-        "orchestra/testbench": "^10.0|^11.0",
-        "phpunit/phpunit": "^11.5|^12.0"
+        "laravel/pint": "^1.0",
+        "orchestra/testbench": "^11.0",
+        "phpunit/phpunit": "^12.0"
+    },
+    "suggest": {
+        "ext-gd": "Resize the JPEG, PNG, GIF and WebP images",
+        "ext-imagick": "Resize the images GD does not support",
+        "mongodb/laravel-mongodb": "Store the journal (IS_LOGGED)"
     },
     "autoload": {
         "psr-4": {
@@ -31,6 +37,10 @@
         "psr-4": {
             "Rivet\\Tests\\": "tests"
         }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "format": "pint"
     },
     "extra": {
         "laravel": {

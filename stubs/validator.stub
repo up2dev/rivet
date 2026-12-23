@@ -1,0 +1,13 @@
+<?php
+
+namespace App\Data\Validators;
+
+use Rivet\Data\Validators\Validator;
+
+class {{ model }}Validator extends Validator
+{
+    /**
+     * Deduced from the columns: to be completed with the business rules.
+     */
+    protected $rules = {{ rules }};
+}

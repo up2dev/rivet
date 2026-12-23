@@ -1,0 +1,22 @@
+<?php
+
+namespace App\Data\Models;
+
+{{ imports }}
+
+class {{ model }} extends BaseModel
+{
+{{ traits }}    /**
+     * Name of the model in the journal, null to leave it out.
+     */
+    public $log_uid = null;
+
+    protected $table = '{{ table }}';
+
+    protected $fillable = {{ fillable }};
+
+    protected function casts(): array
+    {
+        return {{ casts }};
+    }
+{{ relations }}}

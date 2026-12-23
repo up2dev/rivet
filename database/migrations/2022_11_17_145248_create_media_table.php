@@ -6,14 +6,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     *
-     * @return void
-     */
     public function up(): void
     {
-        // The noun media can be countable or uncountable : https://www.wordhippo.com/what-is/the-plural-of/media.html
         Schema::create('media', function (Blueprint $table) {
             $table->id();
             $table->string('uid')->unique();
@@ -30,11 +24,6 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     *
-     * @return void
-     */
     public function down(): void
     {
         Schema::dropIfExists('media');

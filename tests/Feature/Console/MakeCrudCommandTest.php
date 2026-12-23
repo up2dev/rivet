@@ -1,42 +1,23 @@
 <?php
-/**
- * MakeCrudCommandTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Console
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Console;
 
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Schema;
 use Rivet\Tests\TestCase;
 
 /**
- * Covers rivet:make:crud's table introspection: relation detection
- * from foreign keys, $filters pre-fill, and the unique:/max:/email
- * validation rule inference - against the 'crud_gen_articles' fixture
- * table (see tests/Fixtures/Migrations), which has a foreign key, a
- * unique varchar column, and a nullable text column specifically to
- * exercise these.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Console
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Generates a CRUD from the crud_gen_articles fixture table.
  */
 class MakeCrudCommandTest extends TestCase
 {
     /**
-     * Generated file paths, tracked so tearDown() can remove them
-     * regardless of which assertions ran.
-     *
      * @var string[]
      */
     private array $generatedPaths = [];
 
-    /**
-     * @return void
-     */
     protected function tearDown(): void
     {
         foreach ($this->generatedPaths as $path) {
@@ -48,16 +29,13 @@ class MakeCrudCommandTest extends TestCase
         parent::tearDown();
     }
 
-    /**
-     * @return void
-     */
-    public function testGeneratesABelongsToRelationFromTheForeignKey(): void
+    public function test_generates_a_belongs_to_relation_from_the_foreign_key(): void
     {
         $this->artisan(
-            'rivet:make:crud', [ 'table' => 'crud_gen_articles', '--force' => true ]
+            'rivet:make:crud', ['table' => 'crud_gen_articles', '--force' => true]
         )->assertSuccessful();
 
-        $model = $this->_readGenerated('app/Data/Models/CrudGenArticle.php');
+        $model = $this->readGenerated('app/Data/Models/CrudGenArticle.php');
 
         $this->assertStringContainsString('public function author():', $model);
         $this->assertStringContainsString(
@@ -65,16 +43,13 @@ class MakeCrudCommandTest extends TestCase
         );
     }
 
-    /**
-     * @return void
-     */
-    public function testPrefillsFiltersFromColumnsAndRelations(): void
+    public function test_prefills_filters_from_columns_and_relations(): void
     {
         $this->artisan(
-            'rivet:make:crud', [ 'table' => 'crud_gen_articles', '--force' => true ]
+            'rivet:make:crud', ['table' => 'crud_gen_articles', '--force' => true]
         )->assertSuccessful();
 
-        $repository = $this->_readGenerated(
+        $repository = $this->readGenerated(
             'app/Data/Repositories/CrudGenArticleRepository.php'
         );
 
@@ -82,55 +57,34 @@ class MakeCrudCommandTest extends TestCase
         $this->assertStringContainsString(
             "'author' => 'relation.author'", $repository
         );
-        // The foreign key column itself is superseded by the relation
-        // entry above, not also listed as a plain column.
         $this->assertStringNotContainsString(
             "'author_id' => 'author_id'", $repository
         );
     }
 
     /**
-     * unique: is derivable on SQLite (Schema::getIndexes() reports it
-     * regardless of how the column was declared), but max: is not for
-     * a column created via Schema::string($name, $length): Laravel's
-     * SQLite grammar drops the length from the DDL entirely (confirmed
-     * against the raw CREATE TABLE statement - 'varchar', never
-     * 'varchar(120)'), so there's nothing for _sqliteColumnLength() to
-     * find here. See testDetectsMaxLengthFromRawSqlDdl() below for
-     * where max: itself is actually exercised.
-     *
-     * @return void
+     * SQLite does not keep the length of the columns created by the schema builder.
      */
-    public function testInfersUniqueAndNullableValidationRules(): void
+    public function test_infers_unique_and_nullable_validation_rules(): void
     {
         $this->artisan(
-            'rivet:make:crud', [ 'table' => 'crud_gen_articles', '--force' => true ]
+            'rivet:make:crud', ['table' => 'crud_gen_articles', '--force' => true]
         )->assertSuccessful();
 
-        $validator = $this->_readGenerated(
+        $validator = $this->readGenerated(
             'app/Data/Validators/CrudGenArticleValidator.php'
         );
 
         $this->assertStringContainsString(
-            "'title' => 'required|string|unique:crud_gen_articles,title'",
+            "'title' => 'required|string|unique:crud_gen_articles,title,:ID:'",
             $validator
         );
         $this->assertStringContainsString("'body' => 'nullable|string'", $validator);
     }
 
-    /**
-     * max: relies on a length actually being present in the table's
-     * DDL - true for a table created via raw SQL (as tested here), but
-     * not for one created through Schema::string($name, $length) on
-     * SQLite (see the test above). This is what proves
-     * _sqliteColumnLength()'s own parsing logic is correct, on the one
-     * kind of table where it can find anything at all.
-     *
-     * @return void
-     */
-    public function testDetectsMaxLengthFromRawSqlDdl(): void
+    public function test_detects_max_length_from_raw_sql_ddl(): void
     {
-        \Illuminate\Support\Facades\DB::statement(
+        DB::statement(
             'CREATE TABLE crud_gen_raw_widgets ('.
             'id INTEGER PRIMARY KEY AUTOINCREMENT, '.
             'label VARCHAR(50) NOT NULL, '.
@@ -138,10 +92,10 @@ class MakeCrudCommandTest extends TestCase
         );
 
         $this->artisan(
-            'rivet:make:crud', [ 'table' => 'crud_gen_raw_widgets', '--force' => true ]
+            'rivet:make:crud', ['table' => 'crud_gen_raw_widgets', '--force' => true]
         )->assertSuccessful();
 
-        $validator = $this->_readGenerated(
+        $validator = $this->readGenerated(
             'app/Data/Validators/CrudGenRawWidgetValidator.php'
         );
 
@@ -150,15 +104,40 @@ class MakeCrudCommandTest extends TestCase
         );
     }
 
-    /**
-     * Read a file generated under the Testbench workbench's base_path()
-     * and record it for cleanup.
-     *
-     * @param string $relative_path The path, relative to base_path()
-     *
-     * @return string
-     */
-    private function _readGenerated(string $relative_path): string
+    public function test_the_migration_recreates_the_same_table(): void
+    {
+        Schema::create('crud_gen_posts', function (Blueprint $table) {
+            $table->id();
+            $table->string('slug')->unique();
+            $table->string('status')->default('draft');
+            $table->boolean('is_pinned')->default(true);
+            $table->integer('views')->default(0);
+            $table->dateTime('published_at')->useCurrent();
+            $table->foreignId('author_id')->nullable()->constrained('users');
+            $table->timestamps();
+            $table->softDeletes();
+        });
+        $columns = Schema::getColumns('crud_gen_posts');
+        $indexes = Schema::getIndexes('crud_gen_posts');
+
+        $this->artisan('rivet:make:crud', ['table' => 'crud_gen_posts', '--migration' => true, '--force' => true])
+            ->assertSuccessful();
+
+        foreach (['Models/CrudGenPost', 'Repositories/CrudGenPostRepository', 'Validators/CrudGenPostValidator'] as $class) {
+            $this->readGenerated("app/Data/{$class}.php");
+        }
+        $this->readGenerated('app/Http/Controllers/CrudGenPostController.php');
+        $path = File::glob(database_path('migrations/*_create_crud_gen_posts_table.php'))[0];
+        $this->generatedPaths[] = $path;
+
+        Schema::drop('crud_gen_posts');
+        (require $path)->up();
+
+        $this->assertEquals($columns, Schema::getColumns('crud_gen_posts'));
+        $this->assertEquals($indexes, Schema::getIndexes('crud_gen_posts'));
+    }
+
+    private function readGenerated(string $relative_path): string
     {
         $path = base_path($relative_path);
         $this->generatedPaths[] = $path;

@@ -6,11 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     *
-     * @return void
-     */
     public function up(): void
     {
         Schema::create('sendmails', function (Blueprint $table) {
@@ -22,17 +17,11 @@ return new class extends Migration
             $table->text('content');
             $table->dateTime('sent_at');
             $table->boolean('is_success')->nullable();
-            // $table->string('error');
             $table->timestamps();
             $table->softDeletes();
         });
     }
 
-    /**
-     * Reverse the migrations.
-     *
-     * @return void
-     */
     public function down(): void
     {
         Schema::dropIfExists('sendmails');

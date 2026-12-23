@@ -1,7 +1,4 @@
 <?php
-// Fixture table for tests only. 'secret_internal_flag' is deliberately
-// not in the Widget model's $fillable, to exercise mass-assignment
-// protection.
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -9,11 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     *
-     * @return void
-     */
     public function up(): void
     {
         Schema::create('widgets', function (Blueprint $table) {
@@ -28,11 +20,6 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     *
-     * @return void
-     */
     public function down(): void
     {
         Schema::dropIfExists('widgets');

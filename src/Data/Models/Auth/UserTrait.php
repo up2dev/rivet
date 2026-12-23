@@ -1,179 +1,138 @@
 <?php
-/**
- * UserTrait class file
- *
- * PHP Version 8.1
- *
- * @category Model
- * @package  Rivet\Data\Models\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data\Models\Auth;
 
-use DateTime;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Request;
-use Rivet\Data\Models\Mailing\Sendmail;
 use Rivet\Data\Models\Token;
 use Rivet\Mail\BaseMail;
 use Rivet\Support\FrontendUrl;
 
 /**
- * UserTrait
- *
- * @category Model
- * @package  Rivet\Data\Models\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Email verification and password links of the users.
  */
 trait UserTrait
 {
-    /**
-     * Boot the trait
-     *
-     * @return void
-     */
     protected static function bootUserTrait(): void
     {
-        static::saving(function (User $model) {
-            if (is_null($model->email_verified_at) && !config('app.is_mail_checked')) {
-                $model->email_verified_at = new \DateTime();
-            }
+        static::saving(fn (User $user) => $user->prepareEmailVerification());
 
-            if ($model->getOriginal(
-                'email_verified_at'
-            ) !== $model->email_verified_at) {
-                $model->email_token = null;
-            }
-
-            if (is_null($model->email_verified_at)) {
-                $model->email_token = User::emailTokenize();
-            }
-
-            // if (!is_null($model->password) && Hash::needsRehash($model->password)) {
-            //     $model->password = Hash::make($model->password);
-            // }
+        static::saved(function (User $user) {
+            $user->sendVerificationMails();
+            $user->sendPasswordMails();
         });
 
-        // Password tokens are useless once the user is gone for good.
-        static::forceDeleted(function (User $model) {
-            $model->pwdTokens()->delete();
-        });
-
-        static::saved(function (User $model) {
-            // Send email validation when a new mail token is generated
-            if (
-                !is_null($model->email) &&
-                !is_null($model->email_token) &&
-                $model->getOriginal('email_token') !== $model->email_token
-            ) {
-                $model->email_verified_at = (
-                    config('auth.is_mail_relocked')? null: $model->email_verified_at
-                );
-                $model->saveQuietly();
-
-                Mail::send(new BaseMail('rivet::emails.user.validate', [
-                    'user' => $model,
-                    'token' => $model->email_token,
-                    'subject' => trans('rivet::mail.subject_user_validate')
-                ]));
-            }
-
-            // Send email validation success on email verification
-            if (
-                config('mail.is_mail_checked') &&
-                !is_null($model->email) &&
-                !is_null($model->email_verified_at) &&
-                (
-                    is_null($model->getOriginal('email_verified_at')) ||
-                    $model->email_verified_at->ne($model->getOriginal('email_verified_at'))
-                )
-            ) {
-                Mail::send(new BaseMail('rivet::emails.user.email', [
-                    'user' => $model,
-                    'subject' => trans('rivet::mail.subject_user_validates')
-                ]));
-            }
-
-            // Send password creation link when password is empty - once:
-            // no new link while a previous one is still valid (every
-            // other save of the user used to send a new email).
-            if (
-                config('mail.is_forcing_password_creation') &&
-                !is_null($model->email) &&
-                is_null($model->password) &&
-                is_null($model->deleted_at) &&
-                $model->is_active &&
-                !$model->pwdTokens()->purpose(
-                    Token::PURPOSE_PWD_CREATE
-                )->valid()->exists()
-            ) {
-                [ $token_string, $expires_at ] = $model->issuePasswordToken(
-                    Token::PURPOSE_PWD_CREATE
-                );
-
-                // Résolu ICI, de façon synchrone, pendant que la requête
-                // HTTP d'origine (et son en-tête Accept-Language) existe
-                // encore — jamais dans le template Blade, qui peut être
-                // rendu plus tard par un job de queue sans contexte de
-                // requête (voir FrontendUrl::build()).
-                Mail::send(new BaseMail('rivet::emails.auth.password', [
-                    'user'             => $model,
-                    'token'            => $token_string,
-                    'token_expires_at' => $expires_at,
-                    'url'              => FrontendUrl::build('password', $token_string),
-                    'subject'          => trans('rivet::mail.subject_auth_password')
-                ]));
-            }
-
-            // Send password creation success on password change
-            if (
-                config('mail.is_confirming_password') &&
-                !is_null($model->email) &&
-                Request::has('password') &&
-                Hash::check(Request::get('password'), $model->password)
-            ) {
-                Mail::send(new BaseMail('rivet::emails.user.password', [
-                    'user' => $model,
-                    'subject' => trans('rivet::mail.subject_user_password')
-                ]));
-            }
-        });
+        static::forceDeleted(fn (User $user) => $user->pwdTokens()->delete());
     }
 
     /**
-     * Create a password token, revoking the previous ones of this purpose.
+     * Create a password link, replacing the previous one of the same purpose.
      *
-     * @param string $purpose Token::PURPOSE_PWD_CREATE|PURPOSE_PWD_FORGOT
-     *
-     * @return array{0: string, 1: DateTime} Plain token and expiry date
+     * @param  string  $purpose  Token::PURPOSE_PWD_CREATE or Token::PURPOSE_PWD_FORGOT
+     * @return array{string, Carbon} The plain token and its expiry date
      */
     public function issuePasswordToken(string $purpose): array
     {
-        $token_string = Token::generateTokenString();
-        $creation_date = new DateTime();
-        $expires_at = (clone $creation_date)->modify(
-            '+' . (int) config('auth.pwd_token_validity') . ' minutes'
-        );
+        $token = Token::generateTokenString();
+        $expires_at = now()->addMinutes((int) config('auth.pwd_token_validity'));
 
-        $this->pwdTokens()->purpose($purpose)->delete();
+        $this->pwdTokens()->forPurpose($purpose)->delete();
         $this->pwdTokens()->create([
-            'purpose'    => $purpose,
-            'name'       => "{$purpose}-{$creation_date->getTimestamp()}",
-            'token'      => $token_string,
-            'expires_at' => $expires_at
+            'purpose' => $purpose,
+            'name' => "{$purpose}-".now()->getTimestamp(),
+            'token' => $token,
+            'expires_at' => $expires_at,
         ]);
 
-        return [ $token_string, $expires_at ];
+        return [$token, $expires_at];
+    }
+
+    public function revokePasswordTokens(): void
+    {
+        $this->pwdTokens()->forPurpose(Token::PASSWORD_PURPOSES)->delete();
     }
 
     /**
-     * Revoke every password token of the user.
-     *
-     * @return void
+     * A new or changed address gets a token, emailed once the user is saved.
      */
-    public function revokePasswordTokens(): void
+    private function prepareEmailVerification(): void
     {
-        $this->pwdTokens()->purpose(Token::PASSWORD_PURPOSES)->delete();
+        if (! config('mail.is_mail_checked')) {
+            $this->email_verified_at ??= now();
+            $this->email_token = null;
+        } elseif ($this->isDirty('email_verified_at') && ! is_null($this->email_verified_at)) {
+            $this->email_token = null;
+        } elseif ($this->exists && $this->isDirty('email') && is_null($this->deleted_at)) {
+            $this->email_token = User::emailTokenize();
+            $this->email_verified_at = config('auth.is_mail_relocked')
+                ? null
+                : $this->email_verified_at;
+        } elseif (is_null($this->email_verified_at)) {
+            $this->email_token ??= User::emailTokenize();
+        }
+    }
+
+    private function sendVerificationMails(): void
+    {
+        if (is_null($this->email) || ! config('mail.is_mail_checked')) {
+            return;
+        }
+
+        if (! is_null($this->email_token) && $this->isDirty('email_token')) {
+            $this->sendMail('user.validate', 'user_validate', [
+                'url' => FrontendUrl::build('verify-email', $this->email_token),
+            ]);
+        }
+
+        if ($this->isUpdated('email_verified_at')) {
+            $this->sendMail('user.email', 'user_validates');
+        }
+    }
+
+    private function sendPasswordMails(): void
+    {
+        if (is_null($this->email)) {
+            return;
+        }
+
+        // A single link at a time, however often the user is saved.
+        if (
+            config('mail.is_forcing_password_creation') &&
+            is_null($this->password) &&
+            is_null($this->deleted_at) &&
+            $this->is_active &&
+            ! $this->pwdTokens()->forPurpose(Token::PURPOSE_PWD_CREATE)->valid()->exists()
+        ) {
+            [$token, $expires_at] = $this->issuePasswordToken(Token::PURPOSE_PWD_CREATE);
+
+            $this->sendMail('auth.password', 'auth_password', [
+                'token' => $token,
+                'token_expires_at' => $expires_at,
+                'url' => FrontendUrl::build('password', $token),
+            ]);
+        }
+
+        if (config('mail.is_confirming_password') && $this->isUpdated('password')) {
+            $this->sendMail('user.password', 'user_password');
+        }
+    }
+
+    /**
+     * Whether an existing user just received a new value for this attribute.
+     */
+    private function isUpdated(string $attribute): bool
+    {
+        return ! is_null($this->getOriginal('id'))
+            && $this->isDirty($attribute)
+            && ! is_null($this->$attribute);
+    }
+
+    private function sendMail(string $view, string $subject, array $data = []): void
+    {
+        Mail::send(new BaseMail("rivet::emails.{$view}", [
+            ...$data,
+            'user' => $this,
+            'subject' => trans("rivet::mail.subject_{$subject}"),
+        ]));
     }
 }

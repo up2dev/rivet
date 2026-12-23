@@ -1,191 +1,82 @@
 <?php
-/**
- * ValidatorService class file
- *
- * PHP Version 8.1
- *
- * @category Service
- * @package  Rivet\Services
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Services;
 
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 /**
- * ValidatorService
- *
- * @category Service
- * @package  Rivet\Services
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Validates one item, or a list of items for the mass actions.
  */
 abstract class ValidatorService
 {
-    /**
-     * The state of mass assignment.
-     *
-     * @var bool
-     */
-    protected $is_mass = false;
+    protected bool $is_mass;
 
-    /**
-     * The set of rules of the Validator child.
-     *
-     * @var array
-     */
     protected $rules = [];
 
-    /**
-     * The final Validator validation state when created
-     *
-     * @var bool
-     */
-    protected $is_validated = true;
+    protected bool $is_validated = true;
 
-    /**
-     * The final Validator errors when created
-     *
-     * @var array
-     */
-    protected $errors = null;
+    protected ?array $errors = null;
 
-    /**
-     * Build a validation and store the results in attributes.
-     *
-     * @param array $fields  The fields to validate
-     */
     public function __construct(array $fields)
     {
-        $this->is_mass = !is_assoc_array($fields);
-        $fields = $this->is_mass? $fields: [$fields];
+        $this->is_mass = ! empty($fields) && ! is_assoc_array($fields);
 
-        if (empty($fields)) {
-            $fields[] = [
-                'has_error_probabilities' => true
-            ];
-        }
-
-        foreach ($fields as $key => $subfields) {
-            $validator = Validator::make($subfields, $this->rules);
-            // $validator = $this->make($subfields);
+        foreach ($this->is_mass ? $fields : [$fields] as $key => $item) {
+            $validator = Validator::make($item, $this->rules);
 
             if ($validator->fails()) {
-                if ($this->is_validated) {
-                    $this->errors = [];
-                }
-
                 $this->is_validated = false;
-
                 $this->errors = array_merge(
-                    $this->errors,
-                    $this->_beautifyErrors(
-                        $validator->errors()->toArray(), $key
-                    )
+                    $this->errors ?? [], $this->formatErrors($validator->errors()->toArray(), $key)
                 );
             }
         }
     }
 
-    /**
-     * Get the Validator rules.
-     *
-     * @return array
-     */
     public function getRules(): array
     {
         return $this->rules;
     }
 
     /**
-     * Get a specific Validator rule.
-     *
-     * @param string $name  the targeted rule.
-     * @param array  $unset the rules to ignore
-     *
-     * @return array
+     * The rules of a field, minus the ignored ones.
      */
     public function getRule(string $name, array $unset = []): array
     {
-        $rules = [];
+        $rules = $this->rules[$name];
 
-        foreach ($this->rules[$name] as $rule) {
-            if (!in_array($rule, $unset)) {
-                $rules[] = $rule;
-            }
-        }
-
-        return $rules;
+        return array_values(array_diff(
+            is_string($rules) ? explode('|', $rules) : $rules, $unset
+        ));
     }
 
-    /**
-     * Get the Validator validation state.
-     *
-     * @return bool|null
-     */
-    public function isValidated(): ?bool
+    public function isValidated(): bool
     {
         return $this->is_validated;
     }
 
     /**
-     * Get the Validator errors.
-     *
-     * @return array|null
+     * Error messages by field: nested like the payload for a single item,
+     * prefixed by its position ('0:name') in a list.
      */
     public function getErrors(): ?array
     {
         return $this->errors;
     }
 
-    // /**
-    //  * Validate the fields.
-    //  *
-    //  * @param array $fields An array of the fields to validate.
-    //  *
-    //  * @return array
-    //  */
-    // protected function make(array $fields): Validation\Validator
-    // {
-    //     return Validator::make($fields, $this->rules);
-    // }
-
-    /**
-     * Beautify the errors.
-     *
-     * @param array $errors An array of the errors to process.
-     * @param int   $key    The current assignement key.
-     *
-     * @return array
-     */
-    private function _beautifyErrors(array $errors, int $key): array
+    private function formatErrors(array $errors, int $position): array
     {
-        foreach ($errors as $k => $error) {
-            if ($this->is_mass) {
-                $errors["{$key}:{$k}"] = $error;
-                unset($errors[$k]);
-            }
-
-            $tmp_k = explode('.', $k);
-            // transform array validation in array of errors
-            if (count($tmp_k) > 1) {
-                foreach ($error as $key => $e) {
-                    $errors[$k][$key] = str_replace(
-                        $k, $tmp_k[count($tmp_k) - 1], $e
-                    );
-                }
-
-                // array_set($errors, $k, $error);
-                $tmp_error = $errors[$k];
-
-                foreach (array_reverse($tmp_k) as $key => $value) {
-                    $tmp_error = [$value => $tmp_error];
-                }
-
-                $errors = array_merge_recursive($errors, $tmp_error);
-                unset($errors[$k]);
-            }
+        if ($this->is_mass) {
+            return Arr::prependKeysWith($errors, "{$position}:");
         }
 
-        return $errors;
+        foreach ($errors as $field => $messages) {
+            // Name the field alone in the message, not its full path.
+            $errors[$field] = str_replace($field, Str::afterLast($field, '.'), $messages);
+        }
+
+        return Arr::undot($errors);
     }
 }

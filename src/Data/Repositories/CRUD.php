@@ -1,300 +1,156 @@
 <?php
-/**
- * CRUD class file
- *
- * PHP Version 8.1
- *
- * @category Repository
- * @package  Rivet\Data\Repositories
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data\Repositories;
 
-use Exception;
-use Illuminate\Pagination\LengthAwarePaginator as Paginator;
-use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Pagination\LengthAwarePaginator as Paginator;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use MongoDB\Laravel\Connection;
 use Rivet\Data\Models\InheritanceTrait;
-use Rivet\Exceptions\ClassResolutionException;
-use Rivet\Data\Repositories\Concerns\SortsQuery;
+use Rivet\Data\QueryContext;
 use Rivet\Data\Repositories\Concerns\BuildsFilterConditions;
 use Rivet\Data\Repositories\Concerns\ResolvesRelationJoins;
 use Rivet\Data\Repositories\Concerns\ScopesQueryToUser;
-use Rivet\Data\QueryContext;
+use Rivet\Data\Repositories\Concerns\SortsQuery;
+use Rivet\Exceptions\ClassResolutionException;
 use Rivet\Support\ModelRelations;
 
 /**
- * Generic CRUD repository: model resolution, the CRUD verbs
- * (all/read/create/massCreate/update/massUpdate/delete/massDelete),
- * mass-assignment registration, and NN/ON/NO relation bookkeeping.
- * Filtering, sorting, relation joins, and per-user scoping are
- * provided by the traits below.
- *
- * @category Repository
- * @package  Rivet\Data\Repositories
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Generic repository: finds its model by naming convention and provides
+ * the eight CRUD verbs, with filters, sort and per-user scoping.
  */
 abstract class CRUD
 {
-    use SortsQuery;
     use BuildsFilterConditions;
     use ResolvesRelationJoins;
     use ScopesQueryToUser;
+    use SortsQuery;
 
-    /**
-     * Association set relation => query method prefix
-     *
-     * @var array
-     */
-    // $bitwise = [ 'n' => 'AND', 'u' => 'OR'/*, '\\' => 'XOR'*/ ];
-    private const PREFIXES = [ 'n' => 'where', 'u' => 'orWhere' ];
-
-    /**
-     * Association consise operator => comparator
-     *
-     * @var array
-     */
-    private const OPERATORS = [
-        'eq' => '=', 'neq' => '<>', 'gt' => '>', 'lt' => '<',
-        'gte' => '>=', 'lte' => '<=', 'lk' => 'LIKE', 'nlk' => 'NOT LIKE',
-        'ilk' => 'LIKE', 'nilk' => 'NOT LIKE'
-    ];
-
-    /**
-     * The namespace of the Model to use
-     *
-     * @var string
-     */
     protected $model_class = '';
 
     /**
-     * The Model retrived by "CRU" methods
-     *
-     * @var Model
+     * The model handled by the last read, create, update or delete.
      */
-    protected $model = null;
+    protected ?Model $model = null;
+
+    protected string $table;
 
     /**
-     * The status of the Model on register
-     *
-     * @var boolean
+     * The models returned by the last all() or mass action.
      */
-    protected $is_saved = false;
+    protected ?Collection $collection = null;
+
+    protected ?Paginator $paginator = null;
+
+    protected Builder $query;
 
     /**
-     * The Table associated to the model
+     * BelongsToMany relations synced on save: name => key identifying the
+     * related rows in the payload.
      *
-     * @var string
+     * @var array<string, string>
      */
-    protected $table = null;
+    protected array $nn_relations = [];
 
     /**
-     * The Collection retrived by "all" method
+     * Keys usable in ?filters=: a column ('name' => 'title'), a relation
+     * ('category' => 'relation.category'), or [ 'row' => ..., 'forbiden' =>
+     * [ operators ] ] to refuse some operators.
      *
-     * @var Collection
-     */
-    protected $collection = null;
-
-    /**
-     * The Paginator retrived by "all" method if limit <> 0
-     *
-     * @var Paginator
-     */
-    protected $paginator = null;
-
-    /**
-     * The query used by "all" method
-     *
-     * @var Builder
-     */
-    protected $query = null;
-
-    /**
-     * The Belongs To Many relations with there key
-     *
-     * @var array
-     */
-    protected $nn_relations = [];
-
-    /**
-     * The Has Many relations with there key
-     *
-     * @var array
-     */
-    protected $on_relations = [];
-
-    /**
-     * The Belongs To relations with there key
-     *
-     * @var array
-     */
-    protected $no_relations = [];
-
-    /**
-     * The relations to reload after the register
-     *
-     * @var array
-     */
-    protected $reloads = [];
-
-    /**
-     * The columns available as filters in the query. Each entry maps
-     * a client-facing key to either a column name directly
-     * ('name' => 'title'), a relation ('category' => 'relation.category'),
-     * or an array with 'row' (the column/relation) and an optional
-     * 'forbiden' list of operators disallowed for that key.
-     *
-     * @var array
+     * @var array<string, string|array>
      */
     protected $filters = [];
 
     /**
-     * The joins already done
-     *
-     * @var array
+     * Joins already added to the current query, by alias.
      */
-    protected $joins = [];
+    protected array $joins = [];
+
+    protected ?string $alias = null;
 
     /**
-     * The orders available in the query
-     *
-     * @var array
-     */
-    protected $orders = [];
-
-    /**
-     * The reflection of the model
-     *
-     * @var \ReflectionClass
-     */
-    protected $reflect = null;
-
-    /**
-     * The joins alias
-     *
-     * @var array
-     */
-    protected $alias = null;
-
-    /**
-     * Set the Model we need for CRUD methods.
-     *
-     * @param string $model_class The Model full namespace
+     * @throws ClassResolutionException If no model matches the naming convention
      */
     public function __construct(?string $model_class = null)
     {
-        if (is_null($model_class)) {
-            $model_class = ns_search(get_class($this), 'model');
-        }
+        $model_class ??= ns_search(static::class, 'model');
 
         if (is_null($model_class)) {
             throw ClassResolutionException::forTarget(static::class, 'model');
         }
 
         $this->model_class = $model_class;
-        $this->model = new $model_class();
+        $this->model = new $model_class;
         $this->table = $this->model->getTable();
-        $this->reflect = new \ReflectionClass($this->model_class);
-        $this->query = $this->_freshQuery();
+        $this->query = $this->freshQuery();
 
-        $this->_setRelations();
-    }
-
-    /**
-     * Builds a fresh, unmutated query builder for this model. Used by
-     * the constructor and by every CRUD verb that touches the query
-     * (setQuery/read/create/update/delete), so a repository instance
-     * that handles more than one query in its lifetime never
-     * accumulates where()/join()/orderBy() clauses from a prior call.
-     *
-     * @return Builder
-     */
-    private function _freshQuery(): Builder
-    {
-        if ($this->model->getConnection() instanceof Connection) {
-            return $this->model_class::select();
+        foreach (ModelRelations::all($this->model, BelongsToMany::class) as $name => $relation) {
+            $this->setNNRelation(Str::kebab($name), $relation->getRelatedKeyName());
         }
-
-        return $this->model_class::selectRaw("{$this->table}.*");
     }
 
     /**
-     * Retrive all items.
-     *
-     * @return Paginator|Collection|Model[]
+     * Save the fields into the model. To be overridden to add some logic
+     * around defaultRegister().
+     */
+    protected function register(array $fields): bool
+    {
+        return $this->defaultRegister($fields);
+    }
+
+    /**
+     * List the items matching the request, paginated unless the limit is 0.
      */
     public function all(): Paginator|Collection|array
     {
         $this->setQuery();
         $this->setQueryLimiters();
-        // dd($this->query->toMql());
-        // $this->query->ddRawSql();
 
-        if (config('paginator.limit') !== 0) {
-            $this->paginator = $this->query->paginate(
-                config('paginator.limit'), '*', 'page', config('paginator.page')
-            );
-            $this->collection = $this->paginator->items();
-            $this->collection = (
-                $this->collection instanceof Collection?
-                    $this->collection: Collection::make($this->collection)
-            );
+        $limit = (int) config('paginator.limit');
 
-            return $this->paginator;
+        if ($limit === 0) {
+            return $this->collection = (clone $this->query)->get();
         }
 
-        return $this->collection = (clone $this->query)->get();
+        $this->paginator = $this->query->paginate(
+            $limit, ['*'], 'page', (int) config('paginator.page')
+        );
+        $this->collection = Collection::make($this->paginator->items());
+
+        return $this->paginator;
     }
 
-    /**
-     * Retrive one item by id.
-     *
-     * @param int $uid The unique id of the model to retrieve
-     *
-     * @return Model|null
-     */
     public function read(int $uid): ?Model
     {
-        $this->query = $this->_freshQuery();
-        $this->setQueryLimiters();
-        $this->_applyContextRelations();
-
-        return $this->model = (clone $this->query)->find($uid);
+        return $this->model = $this->findScoped($uid);
     }
 
-    /**
-     * Register a new database item.
-     *
-     * @param array $fields The fields to register
-     *
-     * @return bool
-     */
     public function create(array $fields): bool
     {
-        $this->model = $this->reflect->newInstanceArgs();
-        $this->query = $this->_freshQuery();
+        $this->model = new $this->model_class;
         $this->setQueryLimiters($fields);
-        $this->_applyContextRelations();
 
-        return $this->register($fields);
+        $is_saved = $this->register($fields);
+
+        if ($is_saved) {
+            $this->model->loadMissing(QueryContext::current()->relationsFor($this->model));
+        }
+
+        return $is_saved;
     }
 
     /**
-     * Register new database items.
-     *
-     * @param array $items A matrix of the fields to register
-     *
-     * @return Collection|Model[]
+     * @param  array<int, array>  $items
      */
     public function massCreate(array $items): ?Collection
     {
-        $this->collection = new Collection();
+        $this->collection = new Collection;
 
         foreach ($items as $fields) {
             $this->create($fields);
@@ -305,275 +161,118 @@ abstract class CRUD
     }
 
     /**
-     * Modify an existing database item.
-     *
-     * @param array $fields The fields to register
-     * @param int   $uid    The unique id of the model to modify
-     *
-     * @return bool
+     * @return bool False if the item does not exist or belongs to another user
      */
     public function update(array $fields, int $uid): bool
     {
-        $this->query = $this->_freshQuery();
-        $this->setQueryLimiters($fields);
-        $this->_applyContextRelations();
-        $this->model = (clone $this->query)->find($uid);
+        $this->model = $this->findScoped($uid);
+
+        if (is_null($this->model)) {
+            return false;
+        }
+
+        // The owner of a row cannot be changed by its own user.
+        if ($this->isScopedToUser()) {
+            unset($fields[config('crud.user_fk')]);
+        }
 
         return $this->register($fields);
     }
 
     /**
-     * Modify existing database items.
-     *
-     * @param array $items   A matrix of the fields to register
-     *
-     * @return bool
+     * @param  array<int, array>  $items  Each one with its 'id'
      */
     public function massUpdate(array $items): Collection
     {
-        $this->collection = new Collection();
+        $this->collection = new Collection;
 
         foreach ($items as $fields) {
-            $uid = $fields['id'];
-
-            unset($fields['id']);
-            $this->update($fields, $uid);
-            $this->collection->add($this->model);
+            if ($this->update(Arr::except($fields, 'id'), $fields['id'])) {
+                $this->collection->add($this->model);
+            }
         }
 
         return $this->collection;
     }
 
     /**
-     * Delete a database item.
-     *
-     * @param array $fields The fields to register
-     * @param int   $uid    The unique id of the model to retrieve
-     *
-     * @return bool
+     * @return bool False if the item does not exist or belongs to another user
      */
     public function delete(array $fields, int $uid): bool
     {
-        $this->query = $this->_freshQuery();
-        $this->setQueryLimiters();
-        $this->_applyContextRelations();
-        $this->model = (clone $this->query)->find($uid);
+        $this->model = $this->findScoped($uid);
 
-        return is_null($this->model)? false: $this->model->delete() === true;
+        return $this->model?->delete() === true;
     }
 
     /**
-     * Delete database items.
+     * Delete the given items or, without items, those matching ?filters=.
+     * Nothing is deleted when neither is given.
      *
-     * @param array|null $items A matrix of the fields to register
-     *
-     * @return Collection
+     * @param  array<int, array{id: int}>|null  $items
      */
     public function massDelete(?array $items = null): Collection
     {
-        if (is_null($items) || empty($items)) {
-            config( [ 'paginator.limit' => 0 ] );
-            $this->all();
+        if (empty($items) && ! empty(QueryContext::current()->conditions)) {
+            $this->setQuery();
+            $this->setQueryLimiters();
 
-            $items = $this->collection->map->only('id')->toArray();
+            $items = (clone $this->query)->get()->map->only('id')->all();
         }
 
-        $this->collection = new Collection();
+        $this->collection = new Collection;
 
-        foreach ($items as $fields) {
-            $uid = $fields['id'];
-
-            unset($fields['id']);
-            $this->delete($fields, $uid);
-            $this->collection->add($this->model);
+        foreach ($items ?? [] as $fields) {
+            if ($this->delete(Arr::except($fields, 'id'), $fields['id'])) {
+                $this->collection->add($this->model);
+            }
         }
 
         return $this->collection;
     }
 
-    /**
-     * The Model class string.
-     *
-     * @return string
-     */
     public function getModelClass(): ?string
     {
-        return ($this->model_class === '')? null: $this->model_class;
+        return $this->model_class;
     }
 
-    /**
-     * The Model class string.
-     *
-     * @return string
-     */
     public function getModelClassName(): ?string
     {
-        return ($this->model_class === '')? null: explode(
-            '\\', $this->model_class
-        )[
-            count(explode('\\', $this->model_class)) - 1
-        ];
+        return class_basename($this->model_class);
     }
 
-    /**
-     * The Table.
-     *
-     * @return string
-     */
     public function getTable(): string
     {
         return $this->table;
     }
 
-    /**
-     * The Model.
-     *
-     * @return Model
-     */
     public function getModel(): ?Model
     {
         return $this->model;
     }
 
-    /**
-     * The Collection.
-     *
-     * @return Collection|null
-     */
     public function getCollection(): ?Collection
     {
         return $this->collection;
     }
 
-    /**
-     * The Paginator.
-     *
-     * @return Paginator|null
-     */
     public function getPaginator(): ?Paginator
     {
         return $this->paginator;
     }
 
-    /**
-     * The Filters.
-     *
-     * @return array
-     */
     public function getFilters(): array
     {
         return $this->filters;
     }
 
-    /**
-     * Set Alias.
-     *
-     * @return string
-     */
-    protected function setAlias(string $alias): string
-    {
-        return $this->alias = $alias;
-    }
-
-    /**
-     * Get Alias.
-     *
-     * @return string|null
-     */
-    protected function getAlias(): ?string
-    {
-        return $this->alias;
-    }
-
-    /**
-     * Resolve the current request's QueryContext, or a fresh empty one
-     * outside the HTTP request cycle (console commands, queued jobs).
-     *
-     * @return QueryContext
-     */
-    private function _resolveQueryContext(): QueryContext
-    {
-        $context = new QueryContext();
-
-        if (app()->bound('request')) {
-            $context = request()->attributes->get('query_context', $context);
-        }
-
-        return $context;
-    }
-
-    /**
-     * Apply the current request's eager-load relations (?with=), used
-     * by setQuery() and the single-record verbs (read/create/update/
-     * delete) below. Only calls setQueryRelations() when the context
-     * has relations to apply - it falls back to config('query.relations')
-     * on an empty array otherwise.
-     *
-     * @return void
-     */
-    private function _applyContextRelations(): void
-    {
-        $relations = $this->_resolveQueryContext()->relations;
-
-        if (!empty($relations)) {
-            $this->setQueryRelations($relations);
-        }
-    }
-
-    /**
-     * Format Query.
-     *
-     * @return Builder
-     */
-    protected function setQuery(): Builder
-    {
-        // Rebuilt fresh, not mutated in place, so a previous call on
-        // this same instance never leaves stale where()/join()/
-        // orderBy() clauses behind. $this->joins (duplicate-join
-        // tracking within one build) needs the same reset.
-        $this->query = $this->_freshQuery();
-        $this->joins = [];
-
-        $context = $this->_resolveQueryContext();
-
-        if ($context->distinct) {
-            $this->query->distinct();
-        }
-
-        if (!empty($context->conditions)) {
-            $this->query->where(
-                function ($q) use ($context) {
-                    $this->_setQueryConditions($q, $context->conditions);
-                }
-            );
-        }
-
-        // Guarded rather than called unconditionally: _setQueryOrders()
-        // falls back to config('query.*') on an empty array, which
-        // would defeat the point of QueryContext.
-        if (!empty($context->orderBy)) {
-            $this->_setQueryOrders($context->orderBy);
-        }
-
-        $this->_applyContextRelations();
-
-        return $this->query;
-    }
-
-    /**
-     * The Belongs To Many relations and the keys used in register.
-     *
-     * @return array
-     */
-    public function setNNRelation($relation, $register_key): void
+    public function setNNRelation(string $relation, string $register_key): void
     {
         $this->nn_relations[$relation] = $register_key;
     }
 
     /**
-     * The Belongs To Many relations ans the keys used in register.
-     *
-     * @return array
+     * @return array<string, string>
      */
     public function getNNRelations(): array
     {
@@ -581,158 +280,141 @@ abstract class CRUD
     }
 
     /**
-     * The Has Many relations and the keys used in register.
-     *
-     * @return array
+     * Build the list query from the request's QueryContext.
      */
-    public function setONRelation($relation, $register_key): void
+    protected function setQuery(): Builder
     {
-        $this->on_relations[$relation] = $register_key;
+        $context = QueryContext::current();
+
+        // Always a new builder: a repository may run several queries.
+        $this->query = $this->freshQuery();
+        $this->joins = [];
+
+        if ($context->distinct) {
+            $this->query->distinct();
+        }
+
+        if (! empty($context->conditions)) {
+            $this->query->where(
+                fn (Builder $query) => $this->addConditions($query, $context->conditions)
+            );
+        }
+
+        foreach ($context->orderBy as $order) {
+            $this->addOrder($order['attribute'], $order['order']);
+        }
+
+        return $this->query->with($context->relationsFor($this->newModel()));
     }
 
     /**
-     * The Has Many relations ans the keys used in register.
-     *
-     * @return array
-     */
-    public function getONRelation(): array
-    {
-        return $this->on_relations;
-    }
-
-    /**
-     * The Belongs To relations and the keys used in register.
-     *
-     * @return array
-     */
-    public function setNORelation($relation, $register_key): void
-    {
-        $this->no_relations[$relation] = $register_key;
-    }
-
-    /**
-     * The Belongs To relations ans the keys used in register.
-     *
-     * @return array
-     */
-    public function getNORelation(): array
-    {
-        return $this->no_relations;
-    }
-
-    /**
-     * Register the fields in database and edit the model.
-     *
-     * @param array $fields The fields to save
-     *
-     * @return bool TRUE if success or FALSE if failed
-     */
-    abstract protected function register(array $fields): bool;
-
-    /**
-     * Register the fields in database and edit the model.
-     *
-     * @param array $fields The fields to save
-     *
-     * @return bool TRUE if success or FALSE if failed
+     * Fill the model with the fields matching its columns, associate its
+     * BelongsTo relations ('category_id', 'media_uid'...), save it and sync
+     * its BelongsToMany relations.
      */
     protected function defaultRegister(array $fields): bool
     {
-        $this->reloads = [];
-        $plain_fields = [];
+        $attributes = [];
+        $columns = $this->usesMongo() ? null : Schema::getColumnListing($this->table);
 
         foreach ($fields as $field => $value) {
-            if (preg_match('/^(?:.*?)_u?id$/', $field)) {
-                $association = explode('_', $field);
-                $key = array_pop($association);
-                $association = Str::camel(implode('_', $association));
-
-                if (!is_null(ModelRelations::find(
-                    $this->model, $association, BelongsTo::class
-                ))) {
-                    if (is_null($value)) {
-                        $this->model->$association()->dissociate();
-                    } else {
-                        $target = get_class(
-                            $this->model->$association()->getQuery()->getModel()
-                        );
-
-                        $this->model->$association()->associate(
-                            $target::firstWhere($key, $value)
-                        );
-                    }
-                }
-            } elseif (!in_array($field, array_keys($this->getNNRelations()))) {
-                if (
-                    $this->model->getConnection() instanceof Connection ||
-                    Schema::hasColumn($this->getTable(), $field)
-                ) {
-                    $plain_fields[$field] = $value;
-                }
+            if (preg_match('/^(.+)_(u?id)$/', $field, $match)) {
+                $this->associate(Str::camel($match[1]), $match[2], $value);
+            } elseif (
+                ! array_key_exists($field, $this->nn_relations) &&
+                (is_null($columns) || in_array($field, $columns))
+            ) {
+                $attributes[$field] = $value;
             }
         }
 
-        // Goes through Eloquent's fill(), which enforces $fillable/$guarded
-        // on the Model. Earlier versions wrote $this->model->$field = $value
-        // directly here for every column that existed in the table,
-        // which bypassed mass-assignment protection entirely: a client
-        // could set ANY existing column (is_active, role_id, ...) as long
-        // as the route's Validator didn't happen to reject that field
-        // name. The Validator is still the primary gate on which fields
-        // reach this point, but $fillable is now a real second layer
-        // instead of a no-op.
-        $this->model->fill($plain_fields);
-        // if put and not patch => foreach attributes that are not in $fields = null ???
+        $is_saved = $this->model->fill($attributes)->save();
 
-        $this->is_saved = $this->model->save();
+        $this->syncRelations($fields);
 
-        $this->_sync($fields);
-
-        // Can't be called in InheritanceTrait because it also handel relations
-        if (in_array(
-            InheritanceTrait::class, array_keys($this->reflect->getTraits())
-        )) {
+        if (in_array(InheritanceTrait::class, class_uses_recursive($this->model))) {
             $this->model->syncInherit();
         }
 
-        return $this->is_saved;
+        return $is_saved;
+    }
+
+    protected function setAlias(string $alias): string
+    {
+        return $this->alias = $alias;
+    }
+
+    protected function getAlias(): ?string
+    {
+        return $this->alias;
+    }
+
+    protected function usesMongo(): bool
+    {
+        return $this->newModel()->getConnection() instanceof Connection;
+    }
+
+    private function newModel(): Model
+    {
+        return new $this->model_class;
+    }
+
+    private function freshQuery(): Builder
+    {
+        return $this->usesMongo()
+            ? $this->model_class::select()
+            : $this->model_class::selectRaw("{$this->table}.*");
+    }
+
+    private function findScoped(int $uid): ?Model
+    {
+        $this->query = $this->freshQuery();
+        $this->setQueryLimiters();
+        $this->query->with(QueryContext::current()->relationsFor($this->newModel()));
+
+        return (clone $this->query)->find($uid);
+    }
+
+    private function associate(string $name, string $key, mixed $value): void
+    {
+        if (is_null(ModelRelations::find($this->model, $name, BelongsTo::class))) {
+            return;
+        }
+
+        $relation = $this->model->$name();
+
+        if (is_null($value)) {
+            $relation->dissociate();
+        } else {
+            $relation->associate($relation->getRelated()::firstWhere($key, $value));
+        }
     }
 
     /**
-     * Register Belongs to Many fields associated with the model in database.
-     *
-     * @param array $fields The fields to save
-     *
-     * @return void
+     * Replace the related rows of every BelongsToMany present in the fields.
+     * Each row is found by the relation's key or by its 'uid'; the values
+     * matching a column of the pivot table are stored in it.
      */
-    private function _sync(array $fields): void
+    private function syncRelations(array $fields): void
     {
-        foreach ($this->getNNRelations() as $nnr => $field) {
-            if (array_key_exists($nnr, $fields)) {
-                array_push($this->reloads, $association = Str::camel($nnr));
-                $target = get_class(
-                    $this->model->$association()->getQuery()->getModel()
-                );
-                $values = [];
+        foreach (array_intersect_key($this->nn_relations, $fields) as $name => $key) {
+            $association = Str::camel($name);
+            $relation = $this->model->$association();
+            $pivot_columns = array_diff(
+                Schema::getColumnListing($relation->getTable()),
+                [$relation->getForeignPivotKeyName(), $relation->getRelatedPivotKeyName(), 'id', 'uid', $key]
+            );
+            $values = [];
 
-                foreach ($fields[$nnr] as $realtion) {
-                    $id = ($target::firstWhere($field, $realtion[$field]))->id;
-                    unset($realtion[$field]);
+            foreach ($fields[$name] as $row) {
+                $row_key = array_key_exists($key, $row) ? $key : 'uid';
+                $related = $relation->getRelated()::where($row_key, $row[$row_key])->firstOrFail();
 
-                    if (empty($realtion)) {
-                        array_push($values, $id);
-                    } else {
-                        $values[$id] = $realtion;
-                    }
-                }
-
-                // sync() replaces the full pivot set; switching to
-                // syncWithoutDetaching() would make this additive
-                // instead - a deliberate API choice, not a bug.
-                $this->model->$association()->sync($values);
+                $values[$related->getKey()] = Arr::only($row, $pivot_columns);
             }
-        }
 
-        $this->model->load($this->reloads);
+            $relation->sync($values);
+            $this->model->load($association);
+        }
     }
 }

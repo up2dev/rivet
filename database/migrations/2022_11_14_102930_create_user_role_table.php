@@ -6,11 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     *
-     * @return void
-     */
     public function up(): void
     {
         Schema::create('user_role', function (Blueprint $table) {
@@ -20,15 +15,10 @@ return new class extends Migration
             $table->foreignId('role_id')->references('id')->on(
                 'roles'
             )->onDelete('cascade');
-            $table->primary([ 'user_id', 'role_id' ]);
+            $table->primary(['user_id', 'role_id']);
         });
     }
 
-    /**
-     * Reverse the migrations.
-     *
-     * @return void
-     */
     public function down(): void
     {
         Schema::dropIfExists('user_role');

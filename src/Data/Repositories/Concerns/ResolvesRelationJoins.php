@@ -1,210 +1,98 @@
 <?php
-/**
- * ResolvesRelationJoins trait file
- *
- * PHP Version 8.1
- *
- * @category Trait
- * @package  Rivet\Data\Repositories\Concerns
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Data\Repositories\Concerns;
 
-use Exception;
-use Illuminate\Support\Str;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasOneOrMany;
 use Rivet\Data\Repositories\CRUD;
+use Rivet\Exceptions\ClassResolutionException;
 use Rivet\Exceptions\InvalidQueryFilterException;
 use Rivet\Support\ModelRelations;
 
 /**
- * Discovers a model's belongsTo/hasMany/belongsToMany relations via
- * reflection, resolves the related model's repository by naming
- * convention, and builds the SQL joins needed to filter or sort by a
- * field on a related model.
- *
- * @category Trait
- * @package  Rivet\Data\Repositories\Concerns
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Joins the tables of related models, to filter or sort on their columns.
  */
 trait ResolvesRelationJoins
 {
     /**
-     * Format Query Relations.
+     * Describe how to join a relation of this repository's model.
      *
-     * @param array $relations An array of relations
+     * @return array{repo: class-string<CRUD>, owner_key: string, target_key: string, pivot?: array}
      *
-     * @return void
+     * @throws InvalidQueryFilterException If the model has no such relation
+     * @throws ClassResolutionException If the related model has no repository
      */
-    public function setQueryRelations(array $relations = []): void
+    private function describeRelation(string $name): array
     {
-        $relations = empty($relations)? config('query.relations', []): $relations;
+        $relation = ModelRelations::find($this->newModel(), $name)
+            ?? throw InvalidQueryFilterException::unknownRelation($name);
+        $related = $relation->getRelated()::class;
+        $repo = ns_search($related, 'repository')
+            ?? throw ClassResolutionException::forTarget($related, 'repository');
 
-        foreach ($relations as $relation) {
-            if (!ModelRelations::pathExists(new $this->model_class(), $relation)) {
-                throw InvalidQueryFilterException::unknownRelation($relation);
-            }
-
-            $this->query->with($relation);
-        }
+        return match (true) {
+            $relation instanceof BelongsTo => [
+                'repo' => $repo,
+                'owner_key' => $relation->getOwnerKeyName(),
+                'target_key' => $relation->getForeignKeyName(),
+            ],
+            $relation instanceof HasOneOrMany => [
+                'repo' => $repo,
+                'owner_key' => $relation->getForeignKeyName(),
+                'target_key' => $relation->getLocalKeyName(),
+            ],
+            $relation instanceof BelongsToMany => [
+                'repo' => $repo,
+                'owner_key' => $relation->getRelatedKeyName(),
+                'target_key' => $relation->getRelatedPivotKeyName(),
+                'pivot' => [
+                    'table' => $relation->getTable(),
+                    'owner_key' => $relation->getForeignPivotKeyName(),
+                    'target_key' => $relation->getParentKeyName(),
+                ],
+            ],
+            default => throw InvalidQueryFilterException::unknownRelation($name),
+        };
     }
 
     /**
-     * Set the relations arrays.
-     *
-     * @return void
+     * Join a relation, once per query, and return its repository.
      */
-    private function _setRelations(): void
+    private function addJoin(array $join, CRUD $repo, ?string $alias = null): CRUD
     {
-        $methods = $this->reflect->getMethods(\ReflectionMethod::IS_PUBLIC);
+        $target_repo = new $join['repo'];
+        $existing = array_search($join, $this->joins, true);
+        $alias ??= $existing ?: "{$target_repo->getTable()}_order";
+        $target_repo->setAlias($existing ?: $alias);
 
-        foreach ($methods as $method) {
-            if (!is_null($method->getReturnType()) && method_exists($method->getReturnType(), 'getName')) {
-                $name = $method->getName();
-                $type = explode('\\', $method->getReturnType()->getName());
-                $type = $type[count($type) - 1];
-
-                if (in_array(Str::lower($type), [ 'belongsto', 'hasmany', 'belongstomany' ])) {
-                    $method_r = ($this->reflect->newInstance())->$name();
-                    $name = Str::kebab($name);
-
-                    switch (Str::lower($type)) {
-                        case 'belongsto':
-                            $this->setNORelation($name, $method_r->getOwnerKeyName());
-                            break;
-
-                        case 'hasmany':
-                            $this->setONRelation($name, $method_r->getForeignKeyName());
-                            break;
-
-                        case 'belongstomany':
-                            // dump($name);
-                            // dump($method_r->getForeignPivotKeyName());
-                            // dump($method_r->getQualifiedForeignPivotKeyName());
-                            // dump($method_r->getParentKeyName());
-                            // dump($method_r->getQualifiedParentKeyName());
-                            // dump($method_r->getRelatedKeyName());
-                            // dump($method_r->getQualifiedRelatedKeyName());
-                            // dump($method_r->getRelatedPivotKeyName());
-                            // dump($method_r->getQualifiedRelatedPivotKeyName());
-                            $this->setNNRelation($name, $method_r->getRelatedKeyName());
-                            break;
-                    }
-                }
-            }
-        }
-        // dump($this->getNNRelations());
-        // dump($this->getONRelation());
-        // dump($this->getNORelation());
-        // dd($methods);
-    }
-
-    /**
-     * Format Query join.
-     *
-     * @param array       $join  The join details (repo, pk, fk, pivot)
-     * @param CRUD|null   $repo   The repo (default this)
-     * @param string|null $alias The target table's alias
-     *
-     * @return CRUD
-     */
-    private function _setQueryJoin(array $join, ?CRUD $repo = null, ?string $target_alias = null): CRUD
-    {
-        $repo = (is_null($repo))? $this: $repo;
-        $target_repo = new $join['repo']();
-        $target = $target_repo->getTable();
-        $table = $repo->getAlias()?? $repo->getTable();
-
-        if (is_null($target_alias)) {
-            $target_alias = in_array($join, $this->joins)? array_search($join, $this->joins): "{$target}_order";
+        if ($existing !== false) {
+            return $target_repo;
         }
 
-        $target_repo->setAlias($target_alias);
+        $table = $repo->getAlias() ?? $repo->getTable();
 
-        if (!in_array($join, $this->joins)) {
-            if (array_key_exists('pivot', $join) && !is_null($join['pivot'])) {
-                $this->query->join(
-                    $join['pivot']['table'],
-                    "{$table}.{$join['pivot']['target_key']}",
-                    "{$join['pivot']['table']}.{$join['pivot']['owner_key']}"
-                );
+        if (isset($join['pivot'])) {
+            $pivot = $join['pivot'];
 
-                $table = $join['pivot']['table'];
-            }
-
-            $this->joins[$target_alias] = $join;
             $this->query->leftJoin(
-                "{$target} AS {$target_alias}", "{$target_alias}.{$join['owner_key']}", "{$table}.{$join['target_key']}"
+                $pivot['table'],
+                "{$table}.{$pivot['target_key']}",
+                '=',
+                "{$pivot['table']}.{$pivot['owner_key']}"
             );
+
+            $table = $pivot['table'];
         }
+
+        $this->joins[$alias] = $join;
+        $this->query->leftJoin(
+            "{$target_repo->getTable()} AS {$alias}",
+            "{$alias}.{$join['owner_key']}",
+            '=',
+            "{$table}.{$join['target_key']}"
+        );
 
         return $target_repo;
-    }
-
-    /**
-     * Format an attribute to get relation informations.
-     *
-     * @param string $attribute An attribute that is a relation
-     *
-     * @return array
-     */
-    private function _getRelation(string $attribute): array
-    {
-        $relation = [];
-
-        if (is_null(ModelRelations::find(new $this->model_class(), $attribute))) {
-            throw InvalidQueryFilterException::unknownRelation($attribute);
-        }
-
-        if ($this->reflect->hasMethod($attribute)) {
-            $method = $this->reflect->getMethod($attribute);
-            $method_name = $method->getName();
-            $type = explode('\\', $method->getReturnType()->getName());
-            $type = $type[count($type) - 1];
-            $relation = [];
-            $method_r = (
-                $this->reflect->newInstance()
-            )->$method_name();
-            // $repo = get_class($method_r->getRelated());
-            // $repo = str_replace('Models', 'Repositories', $repo);
-            // $repo .= 'Repository';
-            $repo = ns_search(get_class($method_r->getRelated()), 'repository');
-
-            if (!class_exists($repo)) {
-                throw new Exception("{$repo} not found!");
-            }
-
-            switch (Str::lower($type)) {
-                case 'belongsto':
-                    $relation = [
-                        'repo'       => $repo,
-                        'owner_key'  => $method_r->getOwnerKeyName(),
-                        'target_key' => $method_r->getForeignKeyName()
-                    ];
-                    break;
-
-                case 'hasmany':
-                    $relation = [
-                        'repo'       => $repo,
-                        'owner_key'  => $method_r->getForeignKeyName(),
-                        'target_key' => $method_r->getLocalKeyName()
-                    ];
-                    break;
-
-                case 'belongstomany':
-                    $relation = [
-                        'pivot'      => [
-                            'table'      => $method_r->getTable(),
-                            'owner_key'  => $method_r->getForeignPivotKeyName(),
-                            'target_key' => $method_r->getParentKeyName()
-                        ],
-                        'repo'       => $repo,
-                        'owner_key'  => $method_r->getRelatedKeyName(),
-                        'target_key' => $method_r->getRelatedPivotKeyName()
-                    ];
-                    break;
-            }
-        }
-
-        return $relation;
     }
 }

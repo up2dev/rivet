@@ -1,179 +1,98 @@
 <?php
-/**
- * LaravelServiceProvider class file
- *
- * PHP Version 8.1
- *
- * @category Service
- * @package  Rivet\Providers
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Providers;
 
-// use Rivet\Http\Middleware\DataCheck;
-use Rivet\Http\Middleware\DataValidate;
-use Rivet\Http\Middleware\QueryStringToConfig;
 use Illuminate\Cache\RateLimiting\Limit;
-use Illuminate\Http\Request as HttpRequest;
-use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Support\ServiceProvider;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
+use Rivet\Console\Commands;
+use Rivet\Contracts\Auth\LoginChallenger;
 use Rivet\Data\Models\Auth\AccessToken;
 use Rivet\Http\Middleware\Authenticate;
+use Rivet\Http\Middleware\DataValidate;
+use Rivet\Http\Middleware\QueryStringToConfig;
 use Rivet\Http\Middleware\ResolvePendingTwoFactorToken;
-use Rivet\Contracts\Auth\LoginChallenger;
 use Rivet\Services\TwoFactorLoginChallenger;
-use Rivet\Commands\Permissions;
-use Rivet\Commands\DefaultRole;
-use Rivet\Commands\RightsManagement;
-use Rivet\Console\Commands\MakeCrudCommand;
-use Rivet\Console\Commands\ResetTwoFactorCommand;
 
-/**
- * LaravelServiceProvider
- *
- * @category Service
- * @package  Rivet\Providers
- * @license  https://opensource.org/licenses/MIT MIT License
- */
 class LaravelServiceProvider extends ServiceProvider
 {
-    /**
-     * Register bindings.
-     *
-     * @return void
-     */
+    private const ROOT = __DIR__.'/../..';
+
+    private const CONFIGS = [
+        'auth', 'crud', 'frontend', 'logs', 'mail', 'paginator', 'permissions',
+        'query', 'sanctum', 'sendmail', 'storage', 'two_factor',
+    ];
+
     public function register(): void
     {
-        // Rivet's own two-factor authentication is bound here as the
-        // default LoginChallenger - not a hard dependency of
-        // AuthController, which only checks whether anything is
-        // bound to the interface at all (see src/Contracts/Auth/
-        // LoginChallenger.php). A host application can override this
-        // binding with its own implementation if it needs entirely
-        // different login-time behaviour.
+        foreach (self::CONFIGS as $config) {
+            $this->mergeConfigFrom(self::ROOT."/config/{$config}.php", $config);
+        }
+
         $this->app->bind(LoginChallenger::class, TwoFactorLoginChallenger::class);
     }
 
-    /**
-     * Boot the authentication services for the application.
-     *
-     * @return void
-     */
     public function boot(): void
     {
-        // Query logging used to be enabled unconditionally, on every
-        // request, in every environment, purely so ResponseService
-        // could report 'sql_duration' in its metadata. Every query
-        // accumulates in memory for the whole request lifecycle - a
-        // real concern on any endpoint doing a lot of queries (N+1
-        // included), and something Laravel Octane/Swoole explicitly
-        // warns against enabling by default. It's now opt-in via
-        // config('logs.sql_duration'), off by default.
+        $this->loadMigrationsFrom(self::ROOT.'/database/migrations');
+        $this->loadTranslationsFrom(self::ROOT.'/resources/lang', 'rivet');
+        $this->loadViewsFrom(self::ROOT.'/resources/views', 'rivet');
+
+        Sanctum::usePersonalAccessTokenModel(AccessToken::class);
+
+        // Identifies the entries logged by a same process, possibly across
+        // several applications.
+        config(['logs.process' => request('lproc', uniqid())]);
+
         if (config('logs.sql_duration')) {
             DB::enableQueryLog();
         }
 
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/app.php'), 'app'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/mail.php'), 'mail'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/frontend.php'), 'frontend'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/auth.php'), 'auth'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/crud.php'), 'crud'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/logs.php'), 'logs'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/paginator.php'), 'paginator'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/query.php'), 'query'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/sanctum.php'), 'sanctum'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/sendmail.php'), 'sendmail'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/storage.php'), 'storage'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/permissions.php'), 'permissions'
-        );
-        $this->mergeConfigFrom(
-            realpath(__DIR__.'/../../config/two_factor.php'), 'two_factor'
-        );
+        $this->registerRateLimiters();
+        $this->registerRoutes();
 
-        $this->loadMigrationsFrom(
-            realpath(__DIR__.'/../../database/migrations')
-        );
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                Commands\CreateRoleCommand::class,
+                Commands\CreateUserCommand::class,
+                Commands\ImportUsersCommand::class,
+                Commands\MakeCrudCommand::class,
+                Commands\ResetTwoFactorCommand::class,
+                Commands\SyncPermissionsCommand::class,
+            ]);
+        }
+    }
 
-        $this->loadTranslationsFrom(
-            realpath(__DIR__.'/../../resources/lang/'), 'rivet'
-        );
+    private function registerRateLimiters(): void
+    {
+        RateLimiter::for('rivet.login', fn (Request $request) => Limit::perMinute(
+            (int) config('auth.login_throttle')
+        )->by('login|'.Str::lower((string) $request->input('login')).'|'.$request->ip()));
 
-        $this->loadViewsFrom(
-            realpath(__DIR__.'/../../resources/views/'), 'rivet'
-        );
+        // By user: a new pending token does not reset the count.
+        RateLimiter::for('rivet.2fa', function (Request $request) {
+            $user = $request->attributes->get('two_factor_pending_user')
+                ?? $request->user('sanctum');
 
-        $this->commands([
-            // Permissions::class,
-            // DefaultRole::class,
-            RightsManagement::class,
-            MakeCrudCommand::class,
-            ResetTwoFactorCommand::class
-        ]);
+            return Limit::perMinute((int) config('two_factor.throttle'))
+                ->by('2fa|'.($user->id ?? $request->ip()));
+        });
+    }
 
-        // $this->publishes([
-        //     __DIR__.'/../lang' => $this->app->langPath('vendor/courier'),
-        // ]);
-        // $this->loadRoutesFrom(
-        //     realpath(__DIR__.'/../../routes/api.php')
-        // );
+    private function registerRoutes(): void
+    {
         Route::pushMiddlewareToGroup('api', QueryStringToConfig::class);
         Route::aliasMiddleware('dataValidation', DataValidate::class);
         Route::aliasMiddleware('rivet.auth', Authenticate::class);
         Route::aliasMiddleware('resolvePendingTwoFactor', ResolvePendingTwoFactorToken::class);
 
-        // Login: per login and IP. Two-factor: per user (pending token or
-        // session), so new pending tokens do not reset the count.
-        RateLimiter::for('rivet.login', fn (HttpRequest $request) => Limit::perMinute(
-            (int) config('auth.login_throttle', 5)
-        )->by('login|'.Str::lower((string) $request->input('login')).'|'.$request->ip()));
-
-        RateLimiter::for('rivet.2fa', function (HttpRequest $request) {
-            $user = $request->attributes->get('two_factor_pending_user')
-                ?? $request->user('sanctum');
-
-            return Limit::perMinute((int) config('two_factor.throttle', 10))
-                ->by('2fa|'.($user?->id ?? $request->ip()));
-        });
-
-        Route::middleware('api')->namespace(
-            'Rivet\\Http\\Controllers'
-        )->prefix('api')->group(
-            realpath(__DIR__.'/../../routes/api.php')
-        );
-
-        Sanctum::usePersonalAccessTokenModel(AccessToken::class);
-
-        config([ 'logs.process' => (
-            Request::has('lproc')? Request::get('lproc'): uniqid()
-        ) ]);
-        // dd(config('logs.process'));
+        Route::middleware('api')
+            ->prefix('api')
+            ->group(self::ROOT.'/routes/api.php');
     }
 }

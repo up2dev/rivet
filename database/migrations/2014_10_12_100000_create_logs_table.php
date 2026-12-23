@@ -6,32 +6,28 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     *
-     * @return void
-     */
     public function up(): void
     {
-        // # mongo passe pas dans le down
-        Schema::connection('mongodb')->drop('logs');
+        // The journal is optional: nothing to create without MongoDB.
+        if (! $this->hasMongo() || Schema::connection('mongodb')->hasTable('logs')) {
+            return;
+        }
+
         Schema::connection('mongodb')->create('logs', function (Blueprint $table) {
-            $table->id();
-            $table->string('process');
-            $table->string('source');
-            $table->string('code');
-            $table->jsonb('data');
-            $table->timestamp('created_at');
+            $table->index('code');
+            $table->index('created_at');
         });
     }
 
-    /**
-     * Reverse the migrations.
-     *
-     * @return void
-     */
     public function down(): void
     {
-        // Schema::connection('mongodb')->drop('logs');
+        if ($this->hasMongo()) {
+            Schema::connection('mongodb')->dropIfExists('logs');
+        }
+    }
+
+    private function hasMongo(): bool
+    {
+        return ! is_null(config('database.connections.mongodb'));
     }
 };

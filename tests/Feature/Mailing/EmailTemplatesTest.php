@@ -1,125 +1,83 @@
 <?php
-/**
- * EmailTemplatesTest class file
- *
- * PHP Version 8.1
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Mailing
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Tests\Feature\Mailing;
 
-use Rivet\Tests\TestCase;
 use Rivet\Data\Models\Auth\User;
+use Rivet\Tests\TestCase;
 
 /**
- * Regression guard for the white-label email layout
- * (resources/views/emails/layout.blade.php) and the 7 views that
- * extend it: each must render without error given the exact
- * variables its sending code actually passes (see the Mail::send()
- * call sites in AuthController/TwoFactorController/UserTrait/
- * LoginController). Also covers user/logins.blade.php's rename from
- * the old '.php' extension - a plain '.php' view is compiled by
- * Laravel's raw PHP engine, which does not understand Blade's
- * '@foreach'/'{{ }}' directives at all, so that file could never
- * have rendered correctly.
- *
- * @category Test
- * @package  Rivet\Tests\Feature\Mailing
- * @license  https://opensource.org/licenses/MIT MIT License
+ * Every email view renders with the data it receives.
  */
 class EmailTemplatesTest extends TestCase
 {
-    /**
-     * @return User
-     */
-    private function _user(): User
+    private function user(): User
     {
         return User::create([
             'login' => 'jdoe', 'email' => 'jdoe@example.test',
-            'email_verified_at' => now(), 'password' => 'Passw0rd!'
+            'email_verified_at' => now(), 'password' => 'Passw0rd!',
         ]);
     }
 
-    /**
-     * @return void
-     */
-    public function testForgotPasswordViewRenders(): void
+    public function test_forgot_password_view_renders(): void
     {
         $html = view('rivet::emails.auth.forgot', [
-            'user' => $this->_user(), 'token' => 'tok123',
+            'user' => $this->user(), 'token' => 'tok123',
             'token_expires_at' => now()->addHour(),
-            'url' => 'https://example.com/test-url'
+            'url' => 'https://example.com/test-url',
         ])->render();
 
         $this->assertStringContainsString('https://example.com/test-url', $html);
     }
 
-    /**
-     * @return void
-     */
-    public function testPasswordCreationViewRenders(): void
+    public function test_password_creation_view_renders(): void
     {
         $html = view('rivet::emails.auth.password', [
-            'user' => $this->_user(), 'token' => 'tok456',
+            'user' => $this->user(), 'token' => 'tok456',
             'token_expires_at' => now()->addHour(),
-            'url' => 'https://example.com/test-url'
+            'url' => 'https://example.com/test-url',
         ])->render();
 
         $this->assertStringContainsString('https://example.com/test-url', $html);
     }
 
-    /**
-     * @return void
-     */
-    public function testTwoFactorCodeViewRenders(): void
+    public function test_two_factor_code_view_renders(): void
     {
         $html = view('rivet::emails.auth.two_factor_code', [
-            'user' => $this->_user(), 'code' => '482913'
+            'user' => $this->user(), 'code' => '482913',
         ])->render();
 
         $this->assertStringContainsString('482913', $html);
     }
 
-    /**
-     * @return void
-     */
-    public function testEmailValidationViewRenders(): void
+    public function test_email_validation_view_renders(): void
     {
         $html = view('rivet::emails.user.validate', [
-            'user' => $this->_user(), 'token' => 'tok789'
+            'user' => $this->user(), 'url' => 'https://front.test/verify-email/tok789',
         ])->render();
 
         $this->assertStringContainsString('verify-email/tok789', $html);
     }
 
-    /**
-     * @return void
-     */
-    public function testEmailValidatedViewShowsCheckInboxOnlyWhenPasswordIsNull(): void
+    public function test_email_validated_view_shows_check_inbox_only_when_password_is_null(): void
     {
-        $user = $this->_user();
+        $user = $this->user();
 
-        $html = view('rivet::emails.user.email', [ 'user' => $user ])->render();
+        $html = view('rivet::emails.user.email', ['user' => $user])->render();
         $this->assertStringNotContainsString(
             trans('rivet::mail.email_validated_check_inbox'), $html
         );
 
         $user->password = null;
-        $html = view('rivet::emails.user.email', [ 'user' => $user ])->render();
+        $html = view('rivet::emails.user.email', ['user' => $user])->render();
         $this->assertStringContainsString(
             trans('rivet::mail.email_validated_check_inbox'), $html
         );
     }
 
-    /**
-     * @return void
-     */
-    public function testPasswordUpdatedViewRenders(): void
+    public function test_password_updated_view_renders(): void
     {
         $html = view('rivet::emails.user.password', [
-            'user' => $this->_user()
+            'user' => $this->user(),
         ])->render();
 
         $this->assertStringContainsString(
@@ -127,33 +85,22 @@ class EmailTemplatesTest extends TestCase
         );
     }
 
-    /**
-     * Confirms the '.php' -> '.blade.php' rename actually fixed
-     * something: a bare '.php' view containing '@foreach'/'{{ }}'
-     * is not run through the Blade compiler at all, so this render
-     * would previously have failed.
-     *
-     * @return void
-     */
-    public function testLoginsViewRendersEachLogin(): void
+    public function test_logins_view_renders_each_login(): void
     {
         $html = view('rivet::emails.user.logins', [
-            'logins' => [ 'jdoe', 'jdoe.pro' ]
+            'logins' => ['jdoe', 'jdoe.pro'],
         ])->render();
 
         $this->assertStringContainsString('jdoe', $html);
         $this->assertStringContainsString('jdoe.pro', $html);
     }
 
-    /**
-     * @return void
-     */
-    public function testBrandColorIsConfigurable(): void
+    public function test_brand_color_is_configurable(): void
     {
-        config([ 'mail.brand_color' => '#ff0000' ]);
+        config(['mail.brand_color' => '#ff0000']);
 
         $html = view('rivet::emails.user.password', [
-            'user' => $this->_user()
+            'user' => $this->user(),
         ])->render();
 
         $this->assertStringContainsString('#ff0000', $html);

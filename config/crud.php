@@ -1,33 +1,12 @@
 <?php
 
+use Rivet\Data\Models\Auth\User;
+
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | User Model
-    |--------------------------------------------------------------------------
-    |
-    | This user model.
-    |
-    */
-    'user_model' => env('USER_MODEL', \Rivet\Data\Models\Auth\User::class),
+    'user_model' => env('USER_MODEL', User::class),
 
-    /*
-    |--------------------------------------------------------------------------
-    | User Relation
-    |--------------------------------------------------------------------------
-    |
-    | This user name in other models relations.
-    |
-    */
+    // Relation and foreign key by which the other models belong to a user. A
+    // table with this key is limited to the current user's own rows.
     'user_relation' => env('USER_RELATION', 'user'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | User Foreign Key
-    |--------------------------------------------------------------------------
-    |
-    | This user foreign key used in relationships to secure the getters.
-    |
-    */
     'user_fk' => env('USER_FK', 'user_id'),
 ];

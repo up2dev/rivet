@@ -34,5 +34,5 @@ return [
 
     'password_updated_intro' => "Your password has just been changed. If you didn't request this, please contact your administrator.",
 
-    'logins_intro' => 'The following logins are linked to this email address:'
+    'logins_intro' => 'The following logins are linked to this email address:',
 ];

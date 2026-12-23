@@ -1,0 +1,7 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Rivet\Http\Controllers\BaseController;
+
+class {{ model }}Controller extends BaseController {}

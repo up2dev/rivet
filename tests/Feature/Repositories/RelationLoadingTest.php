@@ -20,14 +20,6 @@ class RelationLoadingTest extends TestCase
         $router->put('api/roles/{uid}', [RoleController::class, 'edit'])->middleware('api');
     }
 
-    private function createUser(): User
-    {
-        return User::create([
-            'login' => 'jdoe', 'email' => 'jdoe@example.test',
-            'email_verified_at' => now(), 'password' => 'Passw0rd!',
-        ]);
-    }
-
     public static function forbiddenNames(): array
     {
         return array_map(fn (string $name) => [$name], [
@@ -77,5 +69,17 @@ class RelationLoadingTest extends TestCase
             ->assertOk()->assertJsonPath('data.user.roles.0.permissions', []);
         $this->getJson('/api/roles?with=users:permissions')
             ->assertOk()->assertJsonPath('data.0.users.0.login', 'jdoe');
+        $this->postJson('/api/roles?with=permissions', ['uid' => 'NEW', 'name' => 'New'])
+            ->assertCreated()->assertJsonPath('data.permissions', []);
+    }
+
+    public function test_listing_costs_no_query_per_row(): void
+    {
+        foreach (range(1, 10) as $i) {
+            Role::create(['uid' => "ROLE_{$i}", 'name' => 'Role']);
+        }
+
+        $this->expectsDatabaseQueryCount(2);
+        $this->getJson('/api/roles')->assertOk()->assertJsonCount(10, 'data');
     }
 }

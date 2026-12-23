@@ -1,50 +1,45 @@
 <?php
-/**
- * UserController class file
- *
- * PHP Version 8.1
- *
- * @category Controller
- * @package  Rivet\Http\Controllers\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
+
 namespace Rivet\Http\Controllers\Auth;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Rivet\Http\Controllers\BaseController;
 
-/**
- * UserController
- *
- * @category Controller
- * @package  Rivet\Http\Controllers\Auth
- * @license  https://opensource.org/licenses/MIT MIT License
- */
 class UserController extends BaseController
 {
     /**
-     * Method called by the /api/auth/user/email/{token} URL in POST.
-     *
-     * @param string  $token   The valid token
-     * @param Request $request The request
-     *
-     * @return JsonResponse
+     * Fields a user cannot change on their own account: roles are granted by
+     * an administrator, the others have their own dedicated flow.
+     */
+    private const PROTECTED_PROFILE_FIELDS = [
+        'roles', 'is_active', 'password', 'email_token', 'email_verified_at',
+    ];
+
+    /**
+     * PUT /auth - edit the current user's own profile.
+     */
+    public function editProfile(Request $request): JsonResponse
+    {
+        return $this->respond($this->repo()->update(
+            $request->except(self::PROTECTED_PROFILE_FIELDS), $request->user()->id
+        ));
+    }
+
+    /**
+     * GET /auth/user/email/{token} - confirm an email address.
      */
     public function validate(string $token, Request $request): JsonResponse
     {
-        $user_model = config('crud.user_model');
-        $user = $user_model::firstWhere('email_token', $token);
+        $user = config('crud.user_model')::firstWhere('email_token', $token);
 
-        $this->setResponse(trans('rivet::user.unverified'), 500);
-
-        if (!is_null($user)) {
-            $user->email_verified_at = new \DateTime();
-            $user->save();
-
-            $this->setResponse(trans('rivet::user.login'), 200);
+        if (is_null($user)) {
+            return $this->respond(trans('rivet::user.unverified'), 500);
         }
 
-        return $this->response->format();
+        $user->email_verified_at = now();
+        $user->save();
+
+        return $this->respond(trans('rivet::user.login'));
     }
 }

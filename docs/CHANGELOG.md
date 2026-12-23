@@ -1,12 +1,79 @@
 # Changelog
 
-## v3.0.1
+## v4.0.0
+
+Security release and general clean-up. See [`UPGRADE.md`](UPGRADE.md).
+
+### Breaking
+
+- Requires PHP 8.4+ and Laravel 13.
 
 ### Security
 
 - **Critical**: `?with=`, `?sort=` and some field names could call any method of a
-  model, including during a login, without being authenticated. Only the methods
-  declaring a relation as return type are accepted now. Others answer `400`.
+  model, including during a login, without being authenticated. Only relations are
+  accepted now.
+- A user could edit the rows of another user when knowing their id.
+- `PUT /auth` let a user change their password without the current one, and mark
+  their own email as verified.
+- A file token accepted SQL wildcards, and new tokens were predictable.
+- `massRemove` deleted every row when the request had no item.
+- A user can no longer sort by a hidden column.
+
+### Changed
+
+- Commands: `rightsmanagement` is split into `rivet:permission:sync`,
+  `rivet:role:create`, `rivet:user:create` and `rivet:user:import`. They all live in
+  `src/Console/Commands`.
+- `--withdefaultpermissions`, which granted nothing, becomes `--all-permissions`.
+- `rivet:make:crud` uses the files of `stubs/`. It also generates the `exists`
+  rules, optional fields, defaults and unique indexes.
+- The parameters of a request are read from `QueryContext` only, no longer copied to
+  the global configuration.
+- The list of mime types is part of the package, instead of downloaded on each upload.
+- An invalid filter, sort or relation answers `400` instead of `500`.
+- `Accept: application/json, text/plain, */*` is accepted.
+- The code uses the current idioms of Laravel and PHP: `casts()`, `Attribute`,
+  `#[Scope]`, class-based routes, typed and readonly properties.
+
+### Fixed
+
+- Editing a taxonomy, a media, a permission or another user was refused: its own uid
+  or login was considered already taken.
+- Setting the permissions of a role, or the roles of a user, by `uid` failed.
+- Creating a CRON task required the fields of a database version.
+- Creating a `Sendmail` from its validated format failed. A deferred email lost its
+  subject, and a failed one was not marked as such.
+- Deleting a row for good inserted it again when its model had a soft delete.
+- Image resizing failed with GD, and with a single dimension. The old copies were
+  never deleted.
+- New users were considered verified without receiving any email, and
+  `AUTH_MAIL_RELOCK` had no effect.
+- Changing the password from the profile sent no confirmation.
+- `InheritanceTrait` stopped at the first level of children.
+- `php artisan migrate` required a MongoDB connection.
+- `php artisan route:list` failed without the MongoDB package. The `/api/log` routes are
+  only registered when it is installed.
+- Registering the permissions failed on a new database, and included the two-factor
+  routes, which locked the users out of them.
+- `LOGS_SQL_DURATION` had no effect.
+- Serializing a model ran one useless query per row.
+- Several groups in a same filter, separated by conditions.
+- Two uploads of files with the same name no longer mix.
+
+### Removed
+
+- Dead code: JWT provider, duplicated listeners and commands, commented-out routes
+  and methods, empty migrations.
+- Options with no effect since Laravel always defines them: `APP_TIMEZONE`, `APP_LOCALE_FALLBACK`,
+  `APP_LOCALE_FAKER`, `SANCTUM_TOKEN_EXPIRATION`, and `config/app.php`.
+- File headers and comments repeating the code. The code style is checked by Pint.
+
+## v3.0.1
+
+### Security
+
+- **Critical**: backport of the relation loading fix of v4.0.0.
 
 ## v3.0.0
 

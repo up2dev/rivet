@@ -1,9 +1,5 @@
 <?php
-/**
- * FrontendUrlTest class file
- *
- * PHP Version 8.1
- */
+
 namespace Tests\Unit\Support;
 
 use Illuminate\Http\Request;
@@ -30,17 +26,9 @@ class FrontendUrlTest extends TestCase
         ]);
     }
 
-    /**
-     * Simule une requête entrante avec l'en-tête Accept-Language donné,
-     * sans passer par un vrai round-trip HTTP (pas de route nécessaire).
-     */
     private function bindRequestWithAcceptLanguage(?string $header): void
     {
         $request = Request::create('/', 'GET');
-        // Request::create() peut hériter d'un Accept-Language déjà
-        // présent dans l'environnement du process PHP (via $_SERVER) —
-        // on force explicitement son absence plutôt que de compter sur
-        // le simple fait de ne pas appeler set().
         $request->headers->remove('Accept-Language');
 
         if ($header !== null) {
@@ -66,7 +54,6 @@ class FrontendUrlTest extends TestCase
 
     public function test_it_falls_back_to_default_locale_when_no_supported_locale_matches(): void
     {
-        // Ni "de" ni rien d'autre dans la liste ne matche fr/en.
         $this->bindRequestWithAcceptLanguage('de-DE,de;q=0.9');
 
         $this->assertSame('fr', FrontendUrl::resolveLocale());
