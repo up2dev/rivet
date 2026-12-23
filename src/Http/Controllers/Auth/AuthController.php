@@ -19,7 +19,9 @@ use Illuminate\Support\Str;
 use Laravel\Sanctum\NewAccessToken;
 use Rivet\Contracts\Auth\LoginChallenger;
 use Rivet\Data\Models\Auth\User;
+use Rivet\Exceptions\InvalidQueryFilterException;
 use Rivet\Services\AccessTokenService;
+use Rivet\Support\ModelRelations;
 
 /**
  * AuthController
@@ -56,6 +58,10 @@ class AuthController extends BaseController
         $relations = empty($relations)? config('query.relations', []): $relations;
 
         foreach ($relations as $relation) {
+            if (!ModelRelations::pathExists(new $user_model(), $relation)) {
+                throw InvalidQueryFilterException::unknownRelation($relation);
+            }
+
             $user->with($relation);
         }
 

@@ -13,6 +13,8 @@ namespace Rivet\Services;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Rivet\Data\Models\Auth\User;
+use Rivet\Exceptions\InvalidQueryFilterException;
+use Rivet\Support\ModelRelations;
 
 /**
  * AccessTokenService
@@ -42,6 +44,10 @@ class AccessTokenService
         }
 
         foreach (config('query.relations', []) as $relation) {
+            if (!ModelRelations::pathExists($user, $relation)) {
+                throw InvalidQueryFilterException::unknownRelation($relation);
+            }
+
             $user->loadMissing($relation);
         }
 

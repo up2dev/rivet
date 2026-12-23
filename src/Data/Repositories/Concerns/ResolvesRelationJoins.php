@@ -13,6 +13,8 @@ namespace Rivet\Data\Repositories\Concerns;
 use Exception;
 use Illuminate\Support\Str;
 use Rivet\Data\Repositories\CRUD;
+use Rivet\Exceptions\InvalidQueryFilterException;
+use Rivet\Support\ModelRelations;
 
 /**
  * Discovers a model's belongsTo/hasMany/belongsToMany relations via
@@ -38,6 +40,10 @@ trait ResolvesRelationJoins
         $relations = empty($relations)? config('query.relations', []): $relations;
 
         foreach ($relations as $relation) {
+            if (!ModelRelations::pathExists(new $this->model_class(), $relation)) {
+                throw InvalidQueryFilterException::unknownRelation($relation);
+            }
+
             $this->query->with($relation);
         }
     }
@@ -144,6 +150,10 @@ trait ResolvesRelationJoins
     private function _getRelation(string $attribute): array
     {
         $relation = [];
+
+        if (is_null(ModelRelations::find(new $this->model_class(), $attribute))) {
+            throw InvalidQueryFilterException::unknownRelation($attribute);
+        }
 
         if ($this->reflect->hasMethod($attribute)) {
             $method = $this->reflect->getMethod($attribute);

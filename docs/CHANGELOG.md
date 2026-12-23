@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.0.1
+
+### Security
+
+- **Critical**: `?with=`, `?sort=` and some field names could call any method of a
+  model, including during a login, without being authenticated. Only the methods
+  declaring a relation as return type are accepted now. Others answer `400`.
+
 ## v3.0.0
 
 ### Breaking

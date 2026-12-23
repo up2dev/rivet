@@ -15,6 +15,7 @@ use Illuminate\Pagination\LengthAwarePaginator as Paginator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -26,6 +27,7 @@ use Rivet\Data\Repositories\Concerns\BuildsFilterConditions;
 use Rivet\Data\Repositories\Concerns\ResolvesRelationJoins;
 use Rivet\Data\Repositories\Concerns\ScopesQueryToUser;
 use Rivet\Data\QueryContext;
+use Rivet\Support\ModelRelations;
 
 /**
  * Generic CRUD repository: model resolution, the CRUD verbs
@@ -645,7 +647,9 @@ abstract class CRUD
                 $key = array_pop($association);
                 $association = Str::camel(implode('_', $association));
 
-                if (method_exists($this->model_class, $association)) {
+                if (!is_null(ModelRelations::find(
+                    $this->model, $association, BelongsTo::class
+                ))) {
                     if (is_null($value)) {
                         $this->model->$association()->dissociate();
                     } else {

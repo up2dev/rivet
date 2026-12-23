@@ -10,7 +10,9 @@
  */
 namespace Rivet\Exceptions;
 
+use Illuminate\Http\JsonResponse;
 use InvalidArgumentException;
+use Rivet\Services\ResponseService;
 
 /**
  * InvalidQueryFilterException
@@ -108,5 +110,27 @@ class InvalidQueryFilterException extends InvalidArgumentException
         return new self(
             "Operator '{$operator}' is not allowed on filter key '{$key}'."
         );
+    }
+
+    /**
+     * The requested name is not a relation of the model.
+     *
+     * @param string $relation The offending name
+     *
+     * @return self
+     */
+    public static function unknownRelation(string $relation): self
+    {
+        return new self("Unknown relation '{$relation}'.");
+    }
+
+    /**
+     * Answer a 400.
+     *
+     * @return JsonResponse
+     */
+    public function render(): JsonResponse
+    {
+        return (new ResponseService($this->getMessage(), 400))->format();
     }
 }
