@@ -1,10 +1,10 @@
 FROM php:8.6-cli-bookworm
 
-# GD resizes the images of the Storage module.
+# GD resizes the images of the Storage module. Laravel needs mbstring.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git unzip libjpeg-dev libpng-dev libwebp-dev \
+    && apt-get install -y --no-install-recommends git unzip libjpeg-dev libonig-dev libpng-dev libwebp-dev \
     && docker-php-ext-configure gd --with-jpeg --with-webp \
-    && docker-php-ext-install gd \
+    && docker-php-ext-install gd mbstring \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
