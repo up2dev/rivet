@@ -7,6 +7,9 @@ return [
     // Name displayed by the authenticator apps.
     'issuer' => env('TWO_FACTOR_ISSUER', env('APP_NAME', 'Laravel')),
 
+    // Public URL of a square PNG, for the authenticator apps that support it.
+    'logo' => env('BRAND_LOGO'),
+
     // Methods offered to the users: totp, email.
     'available_methods' => array_filter(explode(
         ',', (string) env('TWO_FACTOR_AVAILABLE_METHODS', 'totp,email')

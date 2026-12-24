@@ -2,6 +2,7 @@
 
 namespace Rivet\Tests\Feature\Mailing;
 
+use Illuminate\Support\Carbon;
 use Rivet\Data\Models\Auth\User;
 use Rivet\Tests\TestCase;
 
@@ -104,5 +105,30 @@ class EmailTemplatesTest extends TestCase
         ])->render();
 
         $this->assertStringContainsString('#ff0000', $html);
+    }
+
+    public function test_the_expiration_is_given_in_the_configured_time_zone(): void
+    {
+        config(['mail.timezone' => 'Europe/Paris']);
+
+        $html = view('rivet::emails.auth.forgot', [
+            'user' => $this->user(),
+            'url' => 'https://front.test',
+            'token_expires_at' => Carbon::parse('2026-12-24 10:00', 'UTC'),
+        ])->render();
+
+        $this->assertStringContainsString('24/12/2026 11:00', $html);
+    }
+
+    public function test_the_logo_is_displayed_only_when_configured(): void
+    {
+        $user = $this->user();
+        $render = fn () => view('rivet::emails.user.password', ['user' => $user])->render();
+
+        $this->assertStringNotContainsString('<img', $render());
+
+        config(['mail.brand_logo' => 'https://api.test/logo.png']);
+
+        $this->assertStringContainsString('src="https://api.test/logo.png"', $render());
     }
 }

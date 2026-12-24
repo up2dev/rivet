@@ -85,7 +85,7 @@
       <table align="center" border="0" cellpadding="0" cellspacing="0" role="presentation" style="width:100%;">
         <tbody>
           <tr>
-            <td style="direction:ltr;font-size:0px;padding:32px 24px 0;text-align:center;">
+            <td style="direction:ltr;font-size:0px;padding:32px 24px 16px;text-align:center;">
               <!--[if mso | IE]><table role="presentation" border="0" cellpadding="0" cellspacing="0"><tr><td class="" style="vertical-align:top;width:552px;" ><![endif]-->
               <div class="mj-column-per-100 mj-outlook-group-fix" style="font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:100%;">
                 <table border="0" cellpadding="0" cellspacing="0" role="presentation" width="100%">
@@ -94,6 +94,13 @@
                       <td style="vertical-align:top;padding:0;">
                         <table border="0" cellpadding="0" cellspacing="0" role="presentation" style="" width="100%">
                           <tbody>
+                            @if (config('mail.brand_logo'))
+                            <tr>
+                              <td align="center" style="font-size:0px;padding:0 0 12px;">
+                                <img src="{{ config('mail.brand_logo') }}" alt="" width="48" height="48" style="display:block;width:48px;height:48px;">
+                              </td>
+                            </tr>
+                            @endif
                             <tr>
                               <td align="center" style="font-size:0px;padding:0;word-break:break-word;">
                                 <div style="font-family:Helvetica Neue, Helvetica, Arial, sans-serif;font-size:13px;font-weight:600;letter-spacing:1px;line-height:1;text-align:center;text-transform:uppercase;color:#8a8f98;">{{ config('app.name') }}</div>

@@ -26,9 +26,12 @@ class TwoFactorService
      */
     public function qrCodeUri(User $user, string $secret): string
     {
-        return new Google2FA()->getQRCodeUrl(
+        $uri = new Google2FA()->getQRCodeUrl(
             config('two_factor.issuer'), $user->email, $secret
         );
+        $logo = config('two_factor.logo');
+
+        return $logo ? $uri.'&image='.rawurlencode($logo) : $uri;
     }
 
     /**

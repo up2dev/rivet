@@ -303,8 +303,9 @@ passe par la file d'attente, qui doit avoir un worker :
 Schedule::call(fn () => (new \Rivet\Services\SendmailService)->send())->everyMinute();
 ```
 
-**Apparence.** `MAIL_BRAND_COLOR` change la couleur. Pour modifier un email, copier sa
-vue dans `resources/views/vendor/rivet/emails`. Les textes existent en français et en
+**Apparence.** `MAIL_BRAND_COLOR` change la couleur et `BRAND_LOGO` ajoute un logo : l'adresse
+publique d'un PNG carré, le SVG n'étant pas affiché partout. Pour modifier un email, copier sa vue
+dans `resources/views/vendor/rivet/emails`. Les textes existent en français et en
 anglais, selon `APP_LOCALE` : les modifier dans `lang/vendor/rivet`.
 
 ### Liens vers le front
@@ -386,7 +387,9 @@ foreach (CRONTask::all() as $task) {
 | `MAIL_EMAIL_CHECKED` | `true` | Vérification des adresses |
 | `MAIL_FORCE_PASSWORD_CREATION` | `true` | Lien de création aux utilisateurs sans mot de passe |
 | `MAIL_CONFIRM_PASSWORD` | `true` | Avertit d'un changement de mot de passe |
-| `MAIL_BRAND_COLOR` | `#4f46e5` | Couleur des emails |
+| `MAIL_BRAND_COLOR` | `#4f46e5` | Couleur des emails, entre guillemets dans `.env` à cause du `#` |
+| `MAIL_TIMEZONE` | `UTC` | Fuseau horaire des dates écrites dans les emails |
+| `BRAND_LOGO` | vide | Adresse d'un PNG carré, pour les emails et les applications TOTP qui l'acceptent |
 | `SENDMAIL_MAX_SENT` | `100` | Emails différés traités par passage |
 | `STORAGE_DISK`, `STORAGE_DIR` | `public`, `rivet_storage` | Disque et dossier des fichiers |
 | `STORAGE_CHUNK_SIZE` | `1024` | Taille des morceaux, en Ko |

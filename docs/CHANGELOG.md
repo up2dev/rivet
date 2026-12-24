@@ -1,5 +1,17 @@
 # Changelog
 
+## v4.1.0
+
+### Added
+
+- `BRAND_LOGO`: logo of the emails, also sent to the authenticator apps that support it.
+- `MAIL_TIMEZONE`: the emails gave the expiration of the links in UTC only.
+
+### Fixed
+
+- The button of the emails was invisible with an unquoted `MAIL_BRAND_COLOR=#...`, which
+  `.env` reads as a comment.
+
 ## v4.0.2
 
 ### Security

@@ -35,6 +35,19 @@ class TwoFactorTest extends TestCase
         $this->assertArrayHasKey('token', $response->json('data'));
     }
 
+    public function test_the_totp_uri_contains_the_logo_only_when_configured(): void
+    {
+        $user = $this->createUser();
+        $uri = fn () => $this->actingAs($user, 'sanctum')
+            ->postJson('/api/auth/2fa/totp/setup')->json('data.qr_uri');
+
+        $this->assertStringNotContainsString('image=', $uri());
+
+        config(['two_factor.logo' => 'https://api.test/logo.png']);
+
+        $this->assertStringEndsWith('&image=https%3A%2F%2Fapi.test%2Flogo.png', $uri());
+    }
+
     public function test_totp_setup_then_confirm_activates_the_method(): void
     {
         $user = $this->createUser();

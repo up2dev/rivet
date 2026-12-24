@@ -25,6 +25,6 @@
     </p>
 
     <p style="margin:0;font-size:13px;color:#8a8f98;">
-        {{ trans('rivet::mail.link_expires', [ 'date' => $token_expires_at->format('d/m/Y H:i') ]) }}
+        {{ trans('rivet::mail.link_expires', [ 'date' => $token_expires_at->timezone(config('mail.timezone'))->format('d/m/Y H:i') ]) }}
     </p>
 @endsection
