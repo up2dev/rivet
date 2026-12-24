@@ -87,6 +87,30 @@ class FileUploadTest extends TestCase
         $this->get("/api/file/{$file->token}.down")->assertOk()->assertDownload('photo.png');
     }
 
+    public function test_a_file_of_a_few_bytes_is_shown(): void
+    {
+        Storage::disk('public')->put('rivet_storage/short', 'ok');
+        $this->createFile('short');
+
+        $this->get('/api/file/short.show')->assertOk();
+        $this->get('/api/file/short.show?width=10')->assertOk();
+    }
+
+    public function test_a_file_missing_from_the_disk_can_still_be_read(): void
+    {
+        $file = $this->createFile('missing');
+
+        $this->assertNull($file->toArray()['mimetype']);
+    }
+
+    private function createFile(string $token): File
+    {
+        $file = new File(['name' => 'note', 'token' => $token, 'extension' => 'txt', 'size' => 2]);
+        $file->media()->associate(Media::first())->save();
+
+        return $file;
+    }
+
     public function test_only_the_exact_token_gives_access_to_a_file(): void
     {
         $file = $this->createImage('png');

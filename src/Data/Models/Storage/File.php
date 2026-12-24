@@ -53,9 +53,14 @@ class File extends BaseModel
         return $this->belongsTo(Media::class)->without('files');
     }
 
+    /**
+     * Null once the file is deleted from the disk.
+     */
     protected function mimetype(): Attribute
     {
-        return Attribute::get(fn () => LocalFile::mimeType($this->original_absolute_path));
+        return Attribute::get(fn () => is_file($this->original_absolute_path)
+            ? LocalFile::mimeType($this->original_absolute_path)
+            : null);
     }
 
     protected function originalAbsolutePath(): Attribute

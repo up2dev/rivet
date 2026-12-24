@@ -304,8 +304,8 @@ Schedule::call(fn () => (new \Rivet\Services\SendmailService)->send())->everyMin
 ```
 
 **Apparence.** `MAIL_BRAND_COLOR` change la couleur. Pour modifier un email, copier sa
-vue dans `resources/views/vendor/rivet/emails`. Les textes sont fournis en anglais : les
-traduire dans `lang/vendor/rivet/fr`.
+vue dans `resources/views/vendor/rivet/emails`. Les textes existent en français et en
+anglais, selon `APP_LOCALE` : les modifier dans `lang/vendor/rivet`.
 
 ### Liens vers le front
 

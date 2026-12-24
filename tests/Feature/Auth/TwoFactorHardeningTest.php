@@ -256,4 +256,38 @@ class TwoFactorHardeningTest extends TestCase
             'code' => '000000',
         ])->assertStatus(429);
     }
+
+    public function test_an_enrollment_token_is_refused_once_a_method_is_confirmed(): void
+    {
+        config(['two_factor.force_enrollment' => true]);
+        $user = $this->createUser();
+        $stolen = $this->pendingToken();
+        $this->confirmTotp($user);
+
+        $this->postJson('/api/auth/2fa/email/enable', ['pending_token' => $stolen])->assertStatus(401);
+    }
+
+    public function test_a_new_password_ends_the_logins_in_progress(): void
+    {
+        config(['two_factor.force_enrollment' => true]);
+        $user = $this->createUser();
+        $token = $this->pendingToken();
+        $user->update(['password' => 'N3wPassw0rd!']);
+
+        $this->postJson('/api/auth/2fa/totp/setup', ['pending_token' => $token])->assertStatus(401);
+    }
+
+    public function test_a_deactivated_user_cannot_finish_a_login(): void
+    {
+        $user = $this->createUser();
+        $secret = $this->confirmTotp($user);
+        $token = $this->pendingToken();
+        $user->forceFill(['is_active' => false])->save();
+
+        $this->postJson('/api/auth/2fa/verify', [
+            'pending_token' => $token,
+            'method' => 'totp',
+            'code' => (new Google2FA)->getCurrentOtp($secret),
+        ])->assertStatus(401);
+    }
 }

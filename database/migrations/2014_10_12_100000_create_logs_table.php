@@ -3,6 +3,7 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use MongoDB\Laravel\Eloquent\Model as MongoModel;
 
 return new class extends Migration
 {
@@ -28,6 +29,6 @@ return new class extends Migration
 
     private function hasMongo(): bool
     {
-        return ! is_null(config('database.connections.mongodb'));
+        return class_exists(MongoModel::class) && config('database.connections.mongodb');
     }
 };

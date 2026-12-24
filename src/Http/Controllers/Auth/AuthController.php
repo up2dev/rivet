@@ -4,7 +4,9 @@ namespace Rivet\Http\Controllers\Auth;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Rivet\Contracts\Auth\LoginChallenger;
 use Rivet\Data\Models\Auth\User;
 use Rivet\Http\Controllers\BaseController;
@@ -19,7 +21,11 @@ class AuthController extends BaseController
     {
         $user = User::findByLogin((string) $request->input('login'));
 
-        if (is_null($user) || ! Hash::check((string) $request->input('password'), $user->password)) {
+        // Also checked for an unknown login: the response time must not tell which accounts exist.
+        $hash = $user?->password
+            ?? Cache::rememberForever('rivet:unused_password', fn () => Hash::make(Str::random(32)));
+
+        if (! Hash::check((string) $request->input('password'), $hash) || is_null($user)) {
             return $this->respond(trans('rivet::auth.failed'), 400);
         }
 

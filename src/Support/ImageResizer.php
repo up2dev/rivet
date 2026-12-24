@@ -20,9 +20,14 @@ class ImageResizer
      */
     public static function targetSize(string $path, ?int $width, ?int $height): ?array
     {
-        $size = getimagesize($path);
+        if (! $width && ! $height) {
+            return null;
+        }
 
-        if ($size === false || (! $width && ! $height)) {
+        // Raises a notice on a file of a few bytes.
+        $size = @getimagesize($path);
+
+        if ($size === false) {
             return null;
         }
 

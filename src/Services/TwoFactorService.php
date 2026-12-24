@@ -110,7 +110,7 @@ class TwoFactorService
 
         Cache::put(
             self::CACHE_PREFIX.$token,
-            ['user_id' => $user->id, 'intent' => $intent],
+            ['user_id' => $user->id, 'intent' => $intent, 'password' => hash('sha256', (string) $user->password)],
             $this->pendingTokenExpiry()
         );
 
@@ -118,11 +118,28 @@ class TwoFactorService
     }
 
     /**
-     * @return array{user_id: int, intent: string}|null Null if unknown or expired
+     * @return array{user_id: int, intent: string, password: string}|null Null if unknown or expired
      */
     public function resolvePendingToken(string $token): ?array
     {
         return Cache::get(self::CACHE_PREFIX.$token);
+    }
+
+    /**
+     * The user of a pending token, null once the token no longer stands for the
+     * login: inactive user, new password, or first method already confirmed.
+     *
+     * @param  array{user_id: int, intent: string, password: string}  $payload
+     */
+    public function pendingUser(array $payload): ?User
+    {
+        $user = config('crud.user_model')::find($payload['user_id']);
+
+        return $user?->is_active
+            && hash('sha256', (string) $user->password) === $payload['password']
+            && ! ($payload['intent'] === 'enroll' && $user->hasTwoFactorMethod())
+            ? $user
+            : null;
     }
 
     public function invalidatePendingToken(string $token): void

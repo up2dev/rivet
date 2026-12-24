@@ -1,5 +1,27 @@
 # Changelog
 
+## v4.0.2
+
+### Security
+
+- A two-factor enrollment token issued before the first method was confirmed could still
+  add another method afterwards, with the password alone.
+- A new password, or a deactivated account, now ends the logins waiting for a second factor.
+- A permission on a controller also opened the controllers whose name starts the same way
+  (`Taxonomy` and `TaxonomyValue`).
+- The response time of the login told which accounts exist.
+
+### Fixed
+
+- `php artisan migrate` failed with a `mongodb` connection configured but without its package.
+- `DELETE` on a file removed it but answered an error 500.
+- Showing a file of a few bytes, such as a short text, answered an error 500.
+
+### Added
+
+- French translations of the messages and emails.
+- Continuous integration: tests, code style and known vulnerabilities.
+
 ## v4.0.0
 
 Security release and general clean-up. See [`UPGRADE.md`](UPGRADE.md).

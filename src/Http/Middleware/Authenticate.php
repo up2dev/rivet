@@ -50,11 +50,14 @@ class Authenticate extends Middleware
      */
     private function findPermissionUids(string $uid): array
     {
-        $uids = Permission::where('uid', 'LIKE', "{$uid}%")->pluck('uid')->all();
+        $controller = Str::beforeLast($uid, '_');
+        $uids = Permission::where('uid', 'LIKE', "{$controller}%")->pluck('uid');
 
-        return $uids ?: Permission::where(
-            'uid', 'LIKE', Str::beforeLast($uid, '_').'%'
-        )->pluck('uid')->all();
+        return $uids->contains($uid)
+            ? [$uid]
+            : $uids->filter(
+                fn (string $other) => $other === $controller || Str::startsWith($other, "{$controller}_")
+            )->values()->all();
     }
 
     /**

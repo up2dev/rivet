@@ -18,7 +18,7 @@ class ResolvePendingTwoFactorToken
     {
         $token = (string) $request->input('pending_token');
         $payload = $this->service->resolvePendingToken($token);
-        $user = $payload ? config('crud.user_model')::find($payload['user_id']) : null;
+        $user = $payload ? $this->service->pendingUser($payload) : null;
 
         if (! is_null($user)) {
             $request->attributes->set('two_factor_pending_user', $user);
