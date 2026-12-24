@@ -1,19 +1,21 @@
-# Référence
+# Reference
 
-- [Principe](#principe)
-- [Créer un CRUD](#créer-un-crud)
-- [Filtrer, trier, charger](#filtrer-trier-charger)
-- [Authentification](#authentification)
-- [Double authentification](#double-authentification)
-- [Rôles et permissions](#rôles-et-permissions)
-- [Router un module](#router-un-module)
-- [Fichiers](#fichiers)
+English | [Français](USAGE.fr.md)
+
+- [Principle](#principle)
+- [Creating a CRUD](#creating-a-crud)
+- [Filtering, sorting, loading](#filtering-sorting-loading)
+- [Authentication](#authentication)
+- [Two-factor authentication](#two-factor-authentication)
+- [Roles and permissions](#roles-and-permissions)
+- [Routing a module](#routing-a-module)
+- [Files](#files)
 - [Emails](#emails)
-- [Autres modules](#autres-modules)
-- [Traits des modèles](#traits-des-modèles)
+- [Other modules](#other-modules)
+- [Model traits](#model-traits)
 - [Configuration](#configuration)
 
-## Principe
+## Principle
 
 ```
 App\Http\Controllers\ArticleController
@@ -22,10 +24,10 @@ App\Http\Controllers\ArticleController
 App\Data\Validators\ArticleValidator
 ```
 
-Chaque classe trouve la suivante par son nom. Si aucune ne correspond, une
-`ClassResolutionException` l'indique.
+Each class finds the next one by its name. If none matches, a
+`ClassResolutionException` says so.
 
-Toutes les réponses ont la même forme :
+All the responses have the same shape:
 
 ```json
 {
@@ -34,19 +36,19 @@ Toutes les réponses ont la même forme :
 }
 ```
 
-En cas d'erreur, `data` vaut `{ "error": "...", "fields": {} }`, et `fields` contient
-les messages de validation par champ.
+On error, `data` is `{ "error": "...", "fields": {} }`, and `fields` contains the
+validation messages of each field.
 
-## Créer un CRUD
+## Creating a CRUD
 
-`php artisan rivet:make:crud articles` crée les quatre classes. Écrites à la main :
+`php artisan rivet:make:crud articles` creates the four classes. Written by hand:
 
 ```php
 class Article extends BaseModel               // Rivet\Data\Models\BaseModel
 {
     protected $fillable = ['title', 'body', 'author_id'];
 
-    public function author(): BelongsTo       // le type de retour est obligatoire
+    public function author(): BelongsTo       // the return type is mandatory
     {
         return $this->belongsTo(User::class);
     }
@@ -81,154 +83,151 @@ Route::prefix('articles')
     });
 ```
 
-`massAdd`, `massEdit` et `massRemove` font la même chose sur une liste.
-`massRemove` supprime les éléments envoyés (`[{ "id": 1 }]`) ou, sans éléments, ceux
-qui correspondent à `?filters=`. Sans l'un ni l'autre, rien n'est supprimé.
+`massAdd`, `massEdit` and `massRemove` do the same on a list. `massRemove` deletes the
+items sent (`[{ "id": 1 }]`) or, without items, those matching `?filters=`. Without
+either, nothing is deleted.
 
-**Enregistrement.** Seules les colonnes de `$fillable` sont écrites. Une relation
-`BelongsTo` se renseigne par `category_id` ou `category_uid`. Une relation
-`BelongsToMany` se remplace en entier, chaque ligne étant trouvée par son `id` ou
-son `uid` : `"roles": [{ "uid": "ADMIN" }]`. Pour ajouter un traitement, surcharger
-`register()` dans la repository et y appeler `defaultRegister()`.
+**Saving.** Only the columns of `$fillable` are written. A `BelongsTo` relation is set
+with `category_id` or `category_uid`. A `BelongsToMany` relation is replaced as a whole,
+each row being found by its `id` or `uid`: `"roles": [{ "uid": "ADMIN" }]`. To add some
+processing, override `register()` in the repository and call `defaultRegister()` there.
 
-**Validation.** Dans les règles, `:ID:` est remplacé par l'id de l'élément modifié et
-`:AUTH_ID:` par celui de l'utilisateur connecté. `$edit_rules` remplace `$rules` pour
-`PUT` et `PATCH`.
+**Validation.** In the rules, `:ID:` is replaced by the id of the edited item and
+`:AUTH_ID:` by that of the logged-in user. `$edit_rules` replaces `$rules` for `PUT` and
+`PATCH`.
 
-**Propriétaire.** Si la table a une colonne `user_id`, un utilisateur ne peut lister,
-lire, modifier et supprimer que ses propres lignes et celles sans propriétaire. Une
-ligne créée lui appartient. Pour lever cette limite sur certaines actions :
+**Owner.** If the table has a `user_id` column, a user can only list, read, edit and
+delete their own rows and those without an owner. A row they create belongs to them. To
+lift this limit on some actions:
 
 ```php
 public static $AUTH_UNLIMITED = ['list', 'show'];
 ```
 
-## Filtrer, trier, charger
+## Filtering, sorting, loading
 
-| Paramètre | Rôle | Exemple |
+| Parameter | Purpose | Example |
 |---|---|---|
 | `filters` | Conditions | `title:lk(guide)` |
-| `sort` | Tri, `asc` par défaut | `title.asc,author.login.desc` |
-| `with` | Relations à charger | `author:comments.author` |
-| `page`, `limit` | Pagination, `limit=0` renvoie tout | `page=2&limit=50` |
+| `sort` | Sorting, `asc` by default | `title.asc,author.login.desc` |
+| `with` | Relations to load | `author:comments.author` |
+| `page`, `limit` | Pagination, `limit=0` returns everything | `page=2&limit=50` |
 | `distinct` | `SELECT DISTINCT` | `1` |
 
-Ils peuvent aussi être envoyés dans le corps, avec la méthode HTTP `QUERY`.
+They can also be sent in the body, with the HTTP method `QUERY`.
 
-| Opérateur | Sens | Négation |
+| Operator | Meaning | Negation |
 |---|---|---|
-| `eq` | égal | `neq` |
-| `gt`, `gte`, `lt`, `lte` | comparaison | |
-| `lk` | contient | `nlk` |
-| `ilk` | contient, sans tenir compte de la casse | `nilk` |
-| `in(a,b)` | dans la liste | `nin` |
-| `btw(a,b)` | entre deux bornes | `nbtw` |
-| `n()` | nul | `nn()` |
-| `ist()`, `isf()` | vrai, faux | |
+| `eq` | equal | `neq` |
+| `gt`, `gte`, `lt`, `lte` | comparison | |
+| `lk` | contains | `nlk` |
+| `ilk` | contains, case-insensitive | `nilk` |
+| `in(a,b)` | in the list | `nin` |
+| `btw(a,b)` | between two bounds | `nbtw` |
+| `n()` | null | `nn()` |
+| `ist()`, `isf()` | true, false | |
 
-Les conditions se combinent avec `|n|` (et) et `|u|` (ou), et se groupent avec des
-crochets : `is_published:ist()|n|[title:lk(a)|u|author.login:eq(jdoe)]`.
+Conditions are combined with `|n|` (and) and `|u|` (or), and grouped with brackets:
+`is_published:ist()|n|[title:lk(a)|u|author.login:eq(jdoe)]`.
 
-Seules les clés de `$filters` sont utilisables dans `filters`. Une entrée peut refuser
-des opérateurs : `'title' => ['row' => 'title', 'forbiden' => ['lk']]`. Le tri accepte
-toutes les colonnes, sauf celles de `$hidden`. `with` et `sort` n'acceptent que les
-méthodes déclarant une relation comme type de retour. Un paramètre invalide donne une
-erreur `400`.
+Only the keys of `$filters` can be used in `filters`. An entry can refuse operators:
+`'title' => ['row' => 'title', 'forbiden' => ['lk']]`. Sorting accepts all the columns,
+except those of `$hidden`. `with` and `sort` only accept the methods declaring a relation
+as their return type. An invalid parameter gives a `400` error.
 
-## Authentification
+## Authentication
 
-| Route | Rôle |
+| Route | Purpose |
 |---|---|
-| `POST /auth/login` | Connexion (`login`, `password`) |
-| `GET /auth/refresh` | Remplace le jeton courant |
-| `GET /auth/logout` | Supprime le jeton courant |
-| `GET /auth` | Profil |
-| `PUT /auth` | Modifie le profil |
-| `POST /auth/pwd/forgot` | Envoie un lien de réinitialisation (`login`) |
-| `POST /auth/pwd/{token}` | Définit le mot de passe depuis un lien (`password`, `password_confirmation`) |
-| `POST /auth/pwd/renew` | Change le mot de passe (`password`, `new_password`, `new_password_confirmation`) |
-| `POST /auth/user/login` | Envoie les logins liés à une adresse (`email`) |
-| `GET /auth/user/email/{token}` | Vérifie une adresse |
+| `POST /auth/login` | Login (`login`, `password`) |
+| `GET /auth/refresh` | Replaces the current token |
+| `GET /auth/logout` | Deletes the current token |
+| `GET /auth` | Profile |
+| `PUT /auth` | Edits the profile |
+| `POST /auth/pwd/forgot` | Sends a reset link (`login`) |
+| `POST /auth/pwd/{token}` | Sets the password from a link (`password`, `password_confirmation`) |
+| `POST /auth/pwd/renew` | Changes the password (`password`, `new_password`, `new_password_confirmation`) |
+| `POST /auth/user/login` | Sends the logins linked to an address (`email`) |
+| `GET /auth/user/email/{token}` | Verifies an address |
 
-`PUT /auth` ignore `roles`, `is_active`, `password`, `email_token` et
+`PUT /auth` ignores `roles`, `is_active`, `password`, `email_token` and
 `email_verified_at`.
 
-`pwd/forgot` et `user/login` répondent la même chose que le compte existe ou non. Un
-nouveau lien annule le précédent. Définir un mot de passe annule tous les liens et,
-par défaut, ferme les sessions.
+`pwd/forgot` and `user/login` answer the same thing whether the account exists or not. A
+new link cancels the previous one. Setting a password cancels all the links and, by
+default, closes the sessions.
 
-**Vérification d'email.** Un nouvel utilisateur reçoit un lien de vérification, et de
-nouveau s'il change d'adresse. `AUTH_MAIL_LOCK` interdit la connexion avant
-vérification, `AUTH_MAIL_RELOCK` annule la vérification au changement d'adresse,
-`MAIL_EMAIL_CHECKED=false` désactive le tout.
+**Email verification.** A new user receives a verification link, and another one if they
+change their address. `AUTH_MAIL_LOCK` forbids the login before the verification,
+`AUTH_MAIL_RELOCK` cancels the verification when the address changes,
+`MAIL_EMAIL_CHECKED=false` disables it all.
 
-**Modèle utilisateur.** Pour utiliser le sien, étendre `Rivet\Data\Models\Auth\User`
-et renseigner `USER_MODEL`.
+**User model.** To use your own, extend `Rivet\Data\Models\Auth\User` and set
+`USER_MODEL`.
 
-## Double authentification
+## Two-factor authentication
 
-À la connexion, après le mot de passe :
+At login, after the password:
 
-| Situation | Réponse |
+| Situation | Response |
 |---|---|
-| Rôle exempté | Jeton d'accès |
-| Méthode confirmée | `pending_token`, `intent: "verify"`, `methods` |
-| Aucune méthode, enrôlement obligatoire | `pending_token`, `intent: "enroll"`, `methods` |
-| Aucune méthode | Jeton d'accès |
+| Exempted role | Access token |
+| Confirmed method | `pending_token`, `intent: "verify"`, `methods` |
+| No method, mandatory enrollment | `pending_token`, `intent: "enroll"`, `methods` |
+| No method | Access token |
 
-| Route | Rôle | Accès |
+| Route | Purpose | Access |
 |---|---|---|
-| `POST /auth/2fa/verify` | Termine la connexion (`method`, `code`) | jeton `verify` |
-| `POST /auth/2fa/email/request-code` | Envoie un nouveau code | connecté, `verify` ou `enroll` |
-| `POST /auth/2fa/totp/setup` | Renvoie `secret` et `qr_uri` | connecté ou `enroll` |
-| `POST /auth/2fa/totp/confirm` | Confirme avec un `code` | connecté ou `enroll` |
-| `POST /auth/2fa/email/enable` | Envoie un premier code | connecté ou `enroll` |
-| `POST /auth/2fa/email/confirm` | Confirme avec un `code` | connecté ou `enroll` |
-| `GET /auth/2fa/methods` | `available`, `enabled`, `recovery_codes_remaining` | connecté |
-| `POST /auth/2fa/recovery-codes` | Remplace les codes de secours (`password`) | connecté |
-| `DELETE /auth/2fa/{method}` | Retire une méthode | connecté |
+| `POST /auth/2fa/verify` | Completes the login (`method`, `code`) | `verify` token |
+| `POST /auth/2fa/email/request-code` | Sends a new code | logged in, `verify` or `enroll` |
+| `POST /auth/2fa/totp/setup` | Returns `secret` and `qr_uri` | logged in or `enroll` |
+| `POST /auth/2fa/totp/confirm` | Confirms with a `code` | logged in or `enroll` |
+| `POST /auth/2fa/email/enable` | Sends a first code | logged in or `enroll` |
+| `POST /auth/2fa/email/confirm` | Confirms with a `code` | logged in or `enroll` |
+| `GET /auth/2fa/methods` | `available`, `enabled`, `recovery_codes_remaining` | logged in |
+| `POST /auth/2fa/recovery-codes` | Replaces the recovery codes (`password`) | logged in |
+| `DELETE /auth/2fa/{method}` | Removes a method | logged in |
 
-Le `pending_token` s'envoie dans le corps. Confirmer une méthode avec un jeton
-`enroll` termine la connexion.
+The `pending_token` is sent in the body. Confirming a method with an `enroll` token
+completes the login.
 
-**Codes de secours.** La confirmation de la première méthode renvoie
-`recovery_codes` : c'est la seule fois où ils sont lisibles. Ils s'utilisent une fois
-chacun avec `verify` et `method: "recovery"`, et l'utilisateur en est averti par email.
+**Recovery codes.** Confirming the first method returns `recovery_codes`: this is the
+only time they are readable. Each one is used once, with `verify` and
+`method: "recovery"`, and the user is warned by email.
 
-**Dernier recours.** `php artisan rivet:2fa:reset {login}`, après avoir vérifié
-l'identité de l'utilisateur.
+**Last resort.** `php artisan rivet:2fa:reset {login}`, after checking the identity of
+the user.
 
-**Exemption.** Lister les rôles dans `TWO_FACTOR_BYPASS_ROLES`, ou leur donner la
-permission `RIVET_BYPASS_2FA`.
+**Exemption.** List the roles in `TWO_FACTOR_BYPASS_ROLES`, or give them the
+`RIVET_BYPASS_2FA` permission.
 
-**Limites.** Un code TOTP, email ou de secours ne sert qu'une fois. Le
-`pending_token` est détruit après 5 erreurs, et les routes répondent `429` au-delà de
-10 requêtes par minute et par utilisateur. La dernière méthode ne peut pas être retirée
-(`422`) si l'enrôlement est obligatoire. Les secrets TOTP sont chiffrés avec `APP_KEY` :
-la changer oblige à refaire l'enrôlement.
+**Limits.** A TOTP, email or recovery code works only once. The `pending_token` is
+destroyed after 5 errors, and the routes answer `429` beyond 10 requests per minute and
+per user. The last method cannot be removed (`422`) if the enrollment is mandatory. The
+TOTP secrets are encrypted with `APP_KEY`: changing it requires a new enrollment.
 
-**Autre comportement.** Lier sa propre implémentation de
-`Rivet\Contracts\Auth\LoginChallenger` dans le conteneur.
+**Another behavior.** Bind your own implementation of
+`Rivet\Contracts\Auth\LoginChallenger` in the container.
 
-## Rôles et permissions
+## Roles and permissions
 
-Une permission protège les routes dont elle porte l'uid, calculé depuis l'URL, le
-contrôleur et l'action. Sans permission enregistrée, une route `rivet.auth` est ouverte
-à tout utilisateur connecté.
+A permission protects the routes whose uid it carries, computed from the URL, the
+controller and the action. Without a registered permission, a `rivet.auth` route is open
+to any logged-in user.
 
-`rivet:permission:sync` crée une permission par contrôleur pour la lecture, et une par
-action d'écriture. `config/permissions.php` permet d'exclure des routes ou d'ajouter
-des permissions qui ne correspondent pas à une route.
+`rivet:permission:sync` creates one permission per controller for reading, and one per
+write action. `config/permissions.php` can exclude routes or add permissions that do not
+match a route.
 
-`rivet:user:import` attend un CSV séparé par des points-virgules, avec les colonnes
+`rivet:user:import` expects a CSV separated by semicolons, with the columns
 `email;name;surname;roleuid;password`.
 
-`Rivet\Http\Controllers\RouteController::routes` renvoie les routes de l'API et leurs
-permissions, pour un écran d'administration.
+`Rivet\Http\Controllers\RouteController::routes` returns the routes of the API and their
+permissions, for an administration screen.
 
-## Router un module
+## Routing a module
 
-Les contrôleurs existent déjà. L'application choisit les routes et leur accès :
+The controllers already exist. The application chooses the routes and their access:
 
 ```php
 use Rivet\Http\Controllers\Auth\RoleController;
@@ -242,7 +241,7 @@ Route::prefix('role')
     });
 ```
 
-| Contrôleur | Validation |
+| Controller | Validation |
 |---|---|
 | `Auth\UserController` | `auth.user` |
 | `Auth\RoleController` | `auth.role` |
@@ -255,12 +254,12 @@ Route::prefix('role')
 | `DBVersionController` | `DBVersion` |
 | `CRONTaskController` | `CRONTask` |
 
-Lancer ensuite `rivet:permission:sync`, sans quoi tout utilisateur connecté y a accès.
+Then run `rivet:permission:sync`, otherwise any logged-in user has access to them.
 
-## Fichiers
+## Files
 
-Un `Media` décrit ce qui est accepté : types MIME (`image/*`), nombre maximal de
-morceaux, dimensions demandables. Un `File` est un fichier envoyé pour ce média.
+A `Media` describes what is accepted: MIME types (`image/*`), maximum number of chunks,
+dimensions that can be requested. A `File` is a file sent for this media.
 
 ```php
 Route::controller(FileController::class)->prefix('file')->group(function () {
@@ -271,71 +270,70 @@ Route::controller(FileController::class)->prefix('file')->group(function () {
 });
 ```
 
-**Envoi.** Découper le fichier en morceaux de `STORAGE_CHUNK_SIZE` Ko et envoyer chacun
-avec `chunk`, `order` (à partir de 1) et `meta` : `name`, `size`, `extension`, `length`
-(nombre de morceaux), `media_uid`. Le dernier reçu renvoie le `File` en `201`.
+**Upload.** Split the file into chunks of `STORAGE_CHUNK_SIZE` KB and send each one with
+`chunk`, `order` (starting at 1) and `meta`: `name`, `size`, `extension`, `length` (number
+of chunks), `media_uid`. The last one received returns the `File` with a `201`.
 
-**Lecture.** `show` affiche, `down` télécharge. Les images acceptent `width`, `height`,
-`croped` (`0` pour garder toute l'image) et `quality`. Une seule dimension conserve les
-proportions. Il faut l'extension GD ou Imagick, sans quoi l'original est renvoyé.
+**Reading.** `show` displays, `down` downloads. Images accept `width`, `height`, `croped`
+(`0` to keep the whole image) and `quality`. A single dimension keeps the proportions. The
+GD or Imagick extension is required, otherwise the original is returned.
 
-Supprimer un `File` supprime le fichier et ses copies. Le disque doit être local.
+Deleting a `File` deletes the file and its copies. The disk must be local.
 
 ## Emails
 
-`Rivet\Mail\BaseMail` envoie une vue Blade avec ses données :
+`Rivet\Mail\BaseMail` sends a Blade view with its data:
 
 ```php
 Mail::send(new BaseMail('emails.welcome', [
-    'user' => $user,              // destinataire par défaut
-    'subject' => 'Bienvenue',
-    'to_addresses' => [['email' => 'a@b.c', 'name' => 'A']],   // facultatif
+    'user' => $user,              // default recipient
+    'subject' => 'Welcome',
+    'to_addresses' => [['email' => 'a@b.c', 'name' => 'A']],   // optional
 ]));
 ```
 
-Chaque envoi est historisé dans `sendmails` : `is_success` reste faux si l'envoi échoue.
+Each sending is recorded in `sendmails`: `is_success` stays false if it fails.
 
-**Envoi différé.** Créer un `Sendmail` sans `sent_at`, avec un contenu
-`['template' => 'emails.welcome', 'attributes' => [...]]`, puis planifier l'envoi. Il
-passe par la file d'attente, qui doit avoir un worker :
+**Deferred sending.** Create a `Sendmail` without `sent_at`, with a content
+`['template' => 'emails.welcome', 'attributes' => [...]]`, then schedule the sending. It
+goes through the queue, which must have a worker:
 
 ```php
 Schedule::call(fn () => (new \Rivet\Services\SendmailService)->send())->everyMinute();
 ```
 
-**Apparence.** `MAIL_BRAND_COLOR` change la couleur et `BRAND_LOGO` ajoute un logo : l'adresse
-publique d'un PNG carré, le SVG n'étant pas affiché partout. Pour modifier un email, copier sa vue
-dans `resources/views/vendor/rivet/emails`. Les textes existent en français et en
-anglais, selon `APP_LOCALE` : les modifier dans `lang/vendor/rivet`.
+**Appearance.** `MAIL_BRAND_COLOR` changes the color and `BRAND_LOGO` adds a logo: the
+public address of a square PNG, since SVG is not displayed everywhere. To edit an email,
+copy its view into `resources/views/vendor/rivet/emails`. The texts exist in French and
+English, according to `APP_LOCALE`: edit them in `lang/vendor/rivet`.
 
-### Liens vers le front
+### Links to the front
 
-Ils ont la forme `{FRONTEND_URL}[/{langue}]/{chemin}/{jeton}`. Les chemins sont dans
-`config/frontend.php` :
+They look like `{FRONTEND_URL}[/{language}]/{path}/{token}`. The paths are in
+`config/frontend.php`:
 
-| Clé | Page attendue | Route à appeler |
+| Key | Expected page | Route to call |
 |---|---|---|
-| `password` | Choix du mot de passe, à la création comme en cas d'oubli | `POST /auth/pwd/{token}` |
-| `verify-email` | Vérification de l'adresse | `GET /auth/user/email/{token}` |
+| `password` | Choice of the password, at creation or when forgotten | `POST /auth/pwd/{token}` |
+| `verify-email` | Verification of the address | `GET /auth/user/email/{token}` |
 
-La langue vient de l'en-tête `Accept-Language`, parmi `FRONTEND_LOCALES`.
+The language comes from the `Accept-Language` header, among `FRONTEND_LOCALES`.
 
-## Autres modules
+## Other modules
 
-**Journal.** Avec `IS_LOGGED=true`, enregistre dans MongoDB la création, la modification
-et la suppression des modèles ayant un `$log_uid`, ainsi que les appels HTTP sortants.
-Il faut `mongodb/laravel-mongodb` et une connexion `mongodb` dans
-`config/database.php`, configurée avant `php artisan migrate`.
+**Journal.** With `IS_LOGGED=true`, records in MongoDB the creation, update and deletion
+of the models that have a `$log_uid`, as well as the outgoing HTTP calls. It requires
+`mongodb/laravel-mongodb` and a `mongodb` connection in `config/database.php`, configured
+before `php artisan migrate`.
 
-**Dictionnaires.** Une `Taxonomy` contient des `TaxonomyValue`. Avec `is_ordered`, leur
-`order` reste continu lors des ajouts, déplacements et suppressions.
+**Dictionaries.** A `Taxonomy` contains `TaxonomyValue` items. With `is_ordered`, their
+`order` stays continuous when they are added, moved or deleted.
 
-**DBVersion.** Créer une version exécute son `sqlscript`. Si le script échoue, la version
-n'est pas enregistrée. Ne donner accès à ce module qu'à des administrateurs : il exécute
-n'importe quel SQL.
+**DBVersion.** Creating a version runs its `sqlscript`. If the script fails, the version
+is not saved. Only give access to this module to administrators: it runs any SQL.
 
-**CRONTask.** Rivet stocke ces tâches mais ne les lance pas. L'application peut les
-planifier :
+**CRONTask.** Rivet stores these tasks but does not run them. The application can schedule
+them:
 
 ```php
 foreach (CRONTask::all() as $task) {
@@ -344,57 +342,57 @@ foreach (CRONTask::all() as $task) {
 }
 ```
 
-## Traits des modèles
+## Model traits
 
-`BaseModel` et `BaseAuthModel` les incluent, sauf `InheritanceTrait`.
+`BaseModel` and `BaseAuthModel` include them, except `InheritanceTrait`.
 
-| Trait | Rôle |
+| Trait | Purpose |
 |---|---|
-| `BaseModelTrait` | À la suppression douce, libère les valeurs uniques et anonymise les utilisateurs |
-| `LogTrait` | Alimente le journal |
-| `OrderTrait` | Maintient la colonne `order` |
-| `InheritanceTrait` | Transmet des attributs et relations d'un parent à ses enfants (réglages décrits dans la classe) |
+| `BaseModelTrait` | On soft delete, frees the unique values and anonymizes the users |
+| `LogTrait` | Feeds the journal |
+| `OrderTrait` | Maintains the `order` column |
+| `InheritanceTrait` | Passes attributes and relations from a parent to its children (settings described in the class) |
 
 ## Configuration
 
-| Variable | Défaut | Rôle |
+| Variable | Default | Purpose |
 |---|---|---|
-| `USER_MODEL` | `Rivet\Data\Models\Auth\User` | Modèle utilisateur |
-| `USER_RELATION`, `USER_FK` | `user`, `user_id` | Relation et colonne du propriétaire d'une ligne |
-| `IS_LOGIN_KS` | `false` | Login sensible à la casse |
-| `AUTH_LOGIN_THROTTLE` | `5` | Tentatives de connexion par minute, par login et IP |
-| `AUTH_MAIL_LOCK` | `false` | Connexion interdite avant vérification de l'email |
-| `AUTH_MAIL_RELOCK` | `false` | Nouvelle vérification obligatoire au changement d'email |
-| `TOKENS_PREFIX` | vide | Préfixe des jetons envoyés par email |
-| `PWD_TOKEN_VALIDITY` | `60` | Validité d'un lien de mot de passe, en minutes |
-| `PWD_RESET_REVOKES_SESSIONS` | `true` | Ferme les sessions après une réinitialisation |
-| `SANCTUM_TOKEN_EXPIRATION_OVERRIDE` | illimité | Durée des jetons d'accès, en minutes |
-| `TWO_FACTOR_ENABLED` | `true` | Active la double authentification |
-| `TWO_FACTOR_ISSUER` | `APP_NAME` | Nom affiché dans l'application d'authentification |
-| `TWO_FACTOR_AVAILABLE_METHODS` | `totp,email` | Méthodes proposées |
-| `TWO_FACTOR_FORCE_ENROLLMENT` | `false` | Enrôlement obligatoire |
-| `TWO_FACTOR_BYPASS_PERMISSION` | `RIVET_BYPASS_2FA` | Permission d'exemption |
-| `TWO_FACTOR_BYPASS_ROLES` | vide | Rôles exemptés, séparés par des virgules |
-| `TWO_FACTOR_PENDING_TOKEN_TTL` | `10` | Validité du `pending_token`, en minutes |
-| `TWO_FACTOR_MAX_ATTEMPTS` | `5` | Erreurs tolérées par `pending_token` |
-| `TWO_FACTOR_THROTTLE` | `10` | Requêtes par minute et par utilisateur |
-| `TWO_FACTOR_EMAIL_CODE_TTL` | `10` | Validité d'un code email, en minutes |
-| `TWO_FACTOR_RECOVERY_CODES` | `10` | Nombre de codes de secours |
-| `FRONTEND_URL` | `APP_URL` | Adresse du front |
-| `FRONTEND_LOCALES` | `fr` | Langues du front, séparées par des virgules |
-| `FRONTEND_DEFAULT_LOCALE` | `fr` | Langue par défaut |
-| `FRONTEND_MULTI_LOCALE` | `false` | Préfixe les liens par la langue |
-| `MAIL_EMAIL_CHECKED` | `true` | Vérification des adresses |
-| `MAIL_FORCE_PASSWORD_CREATION` | `true` | Lien de création aux utilisateurs sans mot de passe |
-| `MAIL_CONFIRM_PASSWORD` | `true` | Avertit d'un changement de mot de passe |
-| `MAIL_BRAND_COLOR` | `#4f46e5` | Couleur des emails, entre guillemets dans `.env` à cause du `#` |
-| `MAIL_TIMEZONE` | `UTC` | Fuseau horaire des dates écrites dans les emails |
-| `BRAND_LOGO` | vide | Adresse d'un PNG carré, pour les emails et les applications TOTP qui l'acceptent |
-| `SENDMAIL_MAX_SENT` | `100` | Emails différés traités par passage |
-| `STORAGE_DISK`, `STORAGE_DIR` | `public`, `rivet_storage` | Disque et dossier des fichiers |
-| `STORAGE_CHUNK_SIZE` | `1024` | Taille des morceaux, en Ko |
-| `STORAGE_MAX_VARIATIONS` | `10` | Copies redimensionnées conservées par image |
-| `STORAGE_MIMETYPES_SRC` | fichier fourni | Liste des types MIME, au format Apache |
-| `PAGINATOR_LIMIT`, `PAGINATOR_PAGE` | `12`, `1` | Pagination par défaut |
-| `IS_LOGGED` | `false` | Active le journal |
-| `LOGS_SQL_DURATION` | `false` | Ajoute la durée SQL aux réponses, pour le débogage |
+| `USER_MODEL` | `Rivet\Data\Models\Auth\User` | User model |
+| `USER_RELATION`, `USER_FK` | `user`, `user_id` | Relation and column of the owner of a row |
+| `IS_LOGIN_KS` | `false` | Case-sensitive login |
+| `AUTH_LOGIN_THROTTLE` | `5` | Login attempts per minute, per login and IP |
+| `AUTH_MAIL_LOCK` | `false` | Login forbidden before the email is verified |
+| `AUTH_MAIL_RELOCK` | `false` | New verification required when the email changes |
+| `TOKENS_PREFIX` | empty | Prefix of the tokens sent by email |
+| `PWD_TOKEN_VALIDITY` | `60` | Validity of a password link, in minutes |
+| `PWD_RESET_REVOKES_SESSIONS` | `true` | Closes the sessions after a reset |
+| `SANCTUM_TOKEN_EXPIRATION_OVERRIDE` | unlimited | Lifetime of the access tokens, in minutes |
+| `TWO_FACTOR_ENABLED` | `true` | Enables two-factor authentication |
+| `TWO_FACTOR_ISSUER` | `APP_NAME` | Name displayed in the authenticator app |
+| `TWO_FACTOR_AVAILABLE_METHODS` | `totp,email` | Methods offered |
+| `TWO_FACTOR_FORCE_ENROLLMENT` | `false` | Mandatory enrollment |
+| `TWO_FACTOR_BYPASS_PERMISSION` | `RIVET_BYPASS_2FA` | Exemption permission |
+| `TWO_FACTOR_BYPASS_ROLES` | empty | Exempted roles, separated by commas |
+| `TWO_FACTOR_PENDING_TOKEN_TTL` | `10` | Validity of the `pending_token`, in minutes |
+| `TWO_FACTOR_MAX_ATTEMPTS` | `5` | Errors allowed per `pending_token` |
+| `TWO_FACTOR_THROTTLE` | `10` | Requests per minute and per user |
+| `TWO_FACTOR_EMAIL_CODE_TTL` | `10` | Validity of an email code, in minutes |
+| `TWO_FACTOR_RECOVERY_CODES` | `10` | Number of recovery codes |
+| `FRONTEND_URL` | `APP_URL` | Address of the front |
+| `FRONTEND_LOCALES` | `fr` | Languages of the front, separated by commas |
+| `FRONTEND_DEFAULT_LOCALE` | `fr` | Default language |
+| `FRONTEND_MULTI_LOCALE` | `false` | Prefixes the links with the language |
+| `MAIL_EMAIL_CHECKED` | `true` | Verification of the addresses |
+| `MAIL_FORCE_PASSWORD_CREATION` | `true` | Creation link for the users without a password |
+| `MAIL_CONFIRM_PASSWORD` | `true` | Warns of a password change |
+| `MAIL_BRAND_COLOR` | `#4f46e5` | Color of the emails, in quotes in `.env` because of the `#` |
+| `MAIL_TIMEZONE` | `UTC` | Time zone of the dates written in the emails |
+| `BRAND_LOGO` | empty | Address of a square PNG, for the emails and the TOTP apps that accept it |
+| `SENDMAIL_MAX_SENT` | `100` | Deferred emails processed per run |
+| `STORAGE_DISK`, `STORAGE_DIR` | `public`, `rivet_storage` | Disk and folder of the files |
+| `STORAGE_CHUNK_SIZE` | `1024` | Size of the chunks, in KB |
+| `STORAGE_MAX_VARIATIONS` | `10` | Resized copies kept per image |
+| `STORAGE_MIMETYPES_SRC` | provided file | List of the MIME types, in Apache format |
+| `PAGINATOR_LIMIT`, `PAGINATOR_PAGE` | `12`, `1` | Default pagination |
+| `IS_LOGGED` | `false` | Enables the journal |
+| `LOGS_SQL_DURATION` | `false` | Adds the SQL duration to the responses, for debugging |

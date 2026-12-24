@@ -1,86 +1,88 @@
-# Changer de version
+# Upgrading
 
-## De la 3.x à la 4.0
+English | [Français](UPGRADE.fr.md)
 
-PHP 8.4 et Laravel 13 sont requis : mettre à jour l'application d'abord.
+## From 3.x to 4.0
 
-Cette version corrige aussi plusieurs failles (voir le [changelog](CHANGELOG.md)). Une
-application encore sur Laravel 12 doit installer au moins la 3.0.1, qui corrige la plus
-grave.
+PHP 8.4 and Laravel 13 are required: upgrade the application first.
+
+This version also fixes several vulnerabilities (see the [changelog](CHANGELOG.md)). An
+application still on Laravel 12 must install at least 3.0.1, which fixes the most serious
+one.
 
 ```bash
 composer require up2dev/rivet:^4.0
 php artisan optimize:clear
 ```
 
-Il n'y a pas de nouvelle migration.
+There is no new migration.
 
-### Commandes
+### Commands
 
-`rightsmanagement` est remplacée. Adapter les scripts de déploiement :
+`rightsmanagement` is replaced. Adapt the deployment scripts:
 
-| Avant | Maintenant |
+| Before | Now |
 |---|---|
 | `rightsmanagement --action=create-permissions` | `rivet:permission:sync` |
 | `rightsmanagement --action=create-role --roleuid=X --rolename=Y` | `rivet:role:create X Y` |
-| `--withdefaultpermissions=true` | `--all-permissions` : donne toutes les permissions enregistrées |
+| `--withdefaultpermissions=true` | `--all-permissions`: gives all the registered permissions |
 | `rightsmanagement --action=create-user --email=E --roleuid=X --password=P --name=N --surname=S` | `rivet:user:create E X --password=P --name=N --surname=S` |
 | `rightsmanagement --action=create-users --file=F` | `rivet:user:import F` |
 
 ### API
 
-- `PUT /auth` ignore `roles`, `password`, `is_active`, `email_token` et
-  `email_verified_at`. Le mot de passe se change par `POST /auth/pwd/renew`.
-- Modifier la ligne d'un autre utilisateur répond `404`, comme la lire ou la
-  supprimer. Pour l'autoriser, ajouter `edit` à `$AUTH_UNLIMITED`.
-- `massRemove` sans éléments ni `?filters=` ne supprime plus rien.
-- `?with=` et `?sort=` n'acceptent que les relations dont la méthode déclare son type
-  de retour (`: BelongsTo`). Un filtre, un tri ou une relation invalide répond `400`.
-- Un nouvel utilisateur reçoit un email de vérification, et un autre quand il change
-  d'adresse. Pour l'éviter : `MAIL_EMAIL_CHECKED=false`.
-- Le lien de vérification suit `config/frontend.php` : il est préfixé par la langue si
-  `FRONTEND_MULTI_LOCALE` est actif.
+- `PUT /auth` ignores `roles`, `password`, `is_active`, `email_token` and
+  `email_verified_at`. The password is changed with `POST /auth/pwd/renew`.
+- Editing the row of another user answers `404`, like reading or deleting it. To allow
+  it, add `edit` to `$AUTH_UNLIMITED`.
+- `massRemove` without items or `?filters=` no longer deletes anything.
+- `?with=` and `?sort=` only accept the relations whose method declares its return type
+  (`: BelongsTo`). An invalid filter, sort or relation answers `400`.
+- A new user receives a verification email, and another one when they change their
+  address. To avoid it: `MAIL_EMAIL_CHECKED=false`.
+- The verification link follows `config/frontend.php`: it is prefixed with the language
+  if `FRONTEND_MULTI_LOCALE` is enabled.
 
-### Code de l'application
+### Application code
 
-| Avant | Maintenant |
+| Before | Now |
 |---|---|
 | `config('query.relations')`, `query.conditions`, `query.order_by` | `Rivet\Data\QueryContext::current()` |
 | `config('app.frontend_url')` | `config('frontend.url')` |
-| `config('auth.filters')` | supprimé |
-| `$mail->token`, `$this->attributes` dans un `BaseMail` | `$mail->viewData['token']`, `$this->viewData` |
+| `config('auth.filters')` | removed |
+| `$mail->token`, `$this->attributes` in a `BaseMail` | `$mail->viewData['token']`, `$this->viewData` |
 | `File::apacheMimeTypes()` | `Rivet\Support\MimeTypes::get()` |
 | `Rivet\Data\Models\Route::getRoutes()` | `Rivet\Support\ApiRoutes::all()` |
-| `Role::DEFAULT_PERMISSIONS` | supprimé |
+| `Role::DEFAULT_PERMISSIONS` | removed |
 | `TwoFactorService::issueToken()`, `AuthController::setTokenBody()` | `Rivet\Services\AccessTokenService::issue()` |
 | `SendmailRepository::updateWhereToken()` | `Sendmail::firstWhere('token', $token)->update()` |
 | `$user->pwdTokens()->purpose()`, `Token::purpose()` | `forPurpose()` |
-| `CRUD::setQueryRelations()`, `getONRelation()`, `getNORelation()` | supprimés |
+| `CRUD::setQueryRelations()`, `getONRelation()`, `getNORelation()` | removed |
 
-Pour les chercher :
+To look for them:
 
 ```bash
 grep -rnE "rightsmanagement|query\.(relations|conditions|order_by|sort|with)|frontend_url|auth\.filters|apacheMimeTypes|DEFAULT_PERMISSIONS|issueToken|setTokenBody|updateWhereToken|setQueryRelations|get(ON|NO)Relation|Models.Route\b" app config routes tests
 ```
 
-Les propriétés internes de `BaseController` (`$repo`, `$response`) et de `CRUD` (`$model`,
-`$query`...) sont maintenant typées : une classe qui les redéclare doit reprendre le même
-type. `$filters`, `$rules`, `$edit_rules`, `$model_class` et `$AUTH_UNLIMITED` ne changent
-pas.
+The internal properties of `BaseController` (`$repo`, `$response`) and of `CRUD`
+(`$model`, `$query`...) are now typed: a class that redeclares them must use the same
+type. `$filters`, `$rules`, `$edit_rules`, `$model_class` and `$AUTH_UNLIMITED` do not
+change.
 
-`register()` n'est plus à écrire dans une repository qui ne fait qu'appeler
+`register()` no longer has to be written in a repository that only calls
 `defaultRegister()`.
 
-## De la 2.x à la 3.0
+## From 2.x to 3.0
 
-- PHP 8.3 et Laravel 12 ou 13 sont requis : mettre à jour l'application d'abord.
-- Lancer `php artisan migrate` (codes de secours).
-- Front : gérer la réponse `429` sur la connexion et `/auth/2fa/*`, et la réponse
-  `{ message, recovery_codes }` de `totp/confirm` et `email/confirm`.
+- PHP 8.3 and Laravel 12 or 13 are required: upgrade the application first.
+- Run `php artisan migrate` (recovery codes).
+- Front: handle the `429` response on the login and `/auth/2fa/*`, and the
+  `{ message, recovery_codes }` response of `totp/confirm` and `email/confirm`.
 
-## De la 1.x à la 2.0
+## From 1.x to 2.0
 
-Le middleware `lpfauth` devient `rivet.auth` :
+The `lpfauth` middleware becomes `rivet.auth`:
 
 ```bash
 grep -rlw "lpfauth" routes app bootstrap config tests | xargs -r sed -i 's/\blpfauth\b/rivet.auth/g'
