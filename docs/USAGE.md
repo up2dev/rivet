@@ -155,6 +155,21 @@ Only the keys of `$filters` can be used in `filters`. An entry can refuse operat
 except those of `$hidden`. `with` and `sort` only accept the methods declaring a relation
 as their return type. An invalid parameter gives a `400` error.
 
+**Exposed relations.** By default `with` loads **no** relation: each repository declares
+the ones it allows in `exposedRelations()`. A requested but unexposed relation is dropped
+silently; declaring a nested path also exposes its parents.
+
+```php
+protected function exposedRelations(): array
+{
+    return ['author', 'comments.author'];
+}
+```
+
+A forgotten relation stays closed instead of leaking: a sensitive relation (accounts,
+tokens…) left undeclared cannot be reached through `with`. The auth repositories already
+expose the strict minimum (`User`: `roles`, `roles.permissions`; `Role`: `permissions`).
+
 ## Authentication
 
 | Route | Purpose |

@@ -2,6 +2,22 @@
 
 [English](UPGRADE.md) | Français
 
+## De la 4.2 à la 4.3
+
+`?with=` ne charge plus une relation tant que son repository ne l'expose pas. Après la
+montée de version, déclarer dans chaque repository les relations que le front inclut,
+sinon elles cessent de se charger.
+
+```php
+protected function exposedRelations(): array
+{
+    return ['author', 'comments.author'];
+}
+```
+
+Les repositories d'auth exposent déjà `roles`, `roles.permissions` et `permissions` :
+rien à faire pour eux. Il n'y a pas de nouvelle migration.
+
 ## De la 3.x à la 4.0
 
 PHP 8.4 et Laravel 13 sont requis : mettre à jour l'application d'abord.

@@ -1,5 +1,24 @@
 # Changelog
 
+## v4.3.0
+
+### Changed
+
+- `?with=` no longer loads a relation unless its repository exposes it. A repository
+  lists the loadable paths in `exposedRelations()`, empty by default, so a relation left
+  undeclared stays closed instead of leaking. See the upgrade notes: after updating,
+  declare the relations each project's front includes, or they stop loading.
+
+### Added
+
+- `exposedRelations()` on the repositories. The auth repositories expose the minimum
+  (`User`: `roles`, `roles.permissions`; `Role`: `permissions`).
+
+### Security
+
+- A reader could load any declared relation through `with`, including a company's or a
+  role's users and a user's tokens, through nested paths. Relations are now opt-in.
+
 ## v4.2.0
 
 Run `php artisan migrate` when updating: the permissions of the invokable controllers are

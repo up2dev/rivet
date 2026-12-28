@@ -12,4 +12,9 @@ class RoleRepository extends CRUD
         'name' => 'name',
         'user' => 'relation.users',
     ];
+
+    protected function exposedRelations(): array
+    {
+        return ['permissions'];
+    }
 }

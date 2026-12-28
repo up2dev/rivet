@@ -2,6 +2,21 @@
 
 English | [Français](UPGRADE.fr.md)
 
+## From 4.2 to 4.3
+
+`?with=` no longer loads a relation unless its repository exposes it. After upgrading,
+declare in each repository the relations the front includes, or they stop loading.
+
+```php
+protected function exposedRelations(): array
+{
+    return ['author', 'comments.author'];
+}
+```
+
+The auth repositories already expose `roles`, `roles.permissions` and `permissions`:
+nothing to do for them. There is no new migration.
+
 ## From 3.x to 4.0
 
 PHP 8.4 and Laravel 13 are required: upgrade the application first.

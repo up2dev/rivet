@@ -18,4 +18,9 @@ class UserRepository extends CRUD
     {
         parent::__construct(config('crud.user_model'));
     }
+
+    protected function exposedRelations(): array
+    {
+        return ['roles', 'roles.permissions'];
+    }
 }

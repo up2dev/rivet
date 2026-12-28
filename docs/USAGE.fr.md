@@ -157,6 +157,22 @@ toutes les colonnes, sauf celles de `$hidden`. `with` et `sort` n'acceptent que 
 méthodes déclarant une relation comme type de retour. Un paramètre invalide donne une
 erreur `400`.
 
+**Relations exposées.** Par défaut, `with` ne charge **aucune** relation : chaque
+repository déclare celles qu'il autorise dans `exposedRelations()`. Une relation
+demandée mais non exposée est ignorée silencieusement ; déclarer un chemin imbriqué
+expose aussi ses parents.
+
+```php
+protected function exposedRelations(): array
+{
+    return ['author', 'comments.author'];
+}
+```
+
+Un oubli ferme l'accès au lieu de l'ouvrir : une relation sensible (comptes, jetons…)
+non déclarée reste inatteignable via `with`. Les repositories d'auth exposent déjà le
+strict nécessaire (`User` : `roles`, `roles.permissions` ; `Role` : `permissions`).
+
 ## Authentification
 
 | Route | Rôle |

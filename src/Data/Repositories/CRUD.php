@@ -139,7 +139,7 @@ abstract class CRUD
         $is_saved = $this->register($fields);
 
         if ($is_saved) {
-            $this->model->loadMissing(QueryContext::current()->relationsFor($this->model));
+            $this->model->loadMissing($this->relationsToLoad($this->model));
         }
 
         return $is_saved;
@@ -304,7 +304,7 @@ abstract class CRUD
             $this->addOrder($order['attribute'], $order['order']);
         }
 
-        return $this->query->with($context->relationsFor($this->newModel()));
+        return $this->query->with($this->relationsToLoad($this->newModel()));
     }
 
     /**
@@ -359,6 +359,51 @@ abstract class CRUD
         return new $this->model_class;
     }
 
+    /**
+     * Relation paths loadable through ?with= on this resource. Empty by
+     * default: a relation is exposed only when a repository lists it here, so
+     * a forgotten relation stays closed instead of leaking. Listing a nested
+     * path ('company.sites') also exposes its parents ('company').
+     *
+     * @return string[]
+     */
+    protected function exposedRelations(): array
+    {
+        return [];
+    }
+
+    /**
+     * The requested relations kept to those exposedRelations() allows. A
+     * requested path is allowed when it equals an exposed path or is one of
+     * its parents; anything else is dropped silently.
+     *
+     * @return string[]
+     */
+    private function relationsToLoad(Model $model): array
+    {
+        $exposed = array_map(
+            fn (string $path): array => array_map('strtolower', explode('.', $path)),
+            $this->exposedRelations(),
+        );
+
+        $allowed = array_filter(
+            QueryContext::current()->relationsFor($model),
+            function (string $path) use ($exposed): bool {
+                $segments = array_map('strtolower', explode('.', $path));
+
+                foreach ($exposed as $exposedSegments) {
+                    if (array_slice($exposedSegments, 0, count($segments)) === $segments) {
+                        return true;
+                    }
+                }
+
+                return false;
+            },
+        );
+
+        return array_values($allowed);
+    }
+
     private function freshQuery(): Builder
     {
         return $this->usesMongo()
@@ -370,7 +415,7 @@ abstract class CRUD
     {
         $this->query = $this->freshQuery();
         $this->setQueryLimiters();
-        $this->query->with(QueryContext::current()->relationsFor($this->newModel()));
+        $this->query->with($this->relationsToLoad($this->newModel()));
 
         return (clone $this->query)->find($uid);
     }
