@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.3.2
+
+### Fixed
+
+- `?with=` drops any relation the repository does not expose silently, whether it exists
+  on the model or not. A request mixing an exposed relation with an unexposed one no
+  longer fails with a `400`.
+
 ## v4.3.1
 
 ### Added

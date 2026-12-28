@@ -19,6 +19,7 @@ use Rivet\Data\Repositories\Concerns\ResolvesRelationJoins;
 use Rivet\Data\Repositories\Concerns\ScopesQueryToUser;
 use Rivet\Data\Repositories\Concerns\SortsQuery;
 use Rivet\Exceptions\ClassResolutionException;
+use Rivet\Exceptions\InvalidQueryFilterException;
 use Rivet\Support\ModelRelations;
 
 /**
@@ -375,7 +376,8 @@ abstract class CRUD
     /**
      * The requested relations kept to those exposedRelations() allows. A
      * requested path is allowed when it equals an exposed path or is one of
-     * its parents; anything else is dropped silently.
+     * its parents; anything else is dropped silently, whether it exists or
+     * not. Only the kept paths are then checked against the model.
      *
      * @return string[]
      */
@@ -386,8 +388,8 @@ abstract class CRUD
             $this->exposedRelations(),
         );
 
-        $allowed = array_filter(
-            QueryContext::current()->relationsFor($model),
+        $allowed = array_values(array_filter(
+            QueryContext::current()->relations,
             function (string $path) use ($exposed): bool {
                 $segments = array_map('strtolower', explode('.', $path));
 
@@ -399,9 +401,15 @@ abstract class CRUD
 
                 return false;
             },
-        );
+        ));
 
-        return array_values($allowed);
+        foreach ($allowed as $path) {
+            if (! ModelRelations::pathExists($model, $path)) {
+                throw InvalidQueryFilterException::unknownRelation($path);
+            }
+        }
+
+        return $allowed;
     }
 
     private function freshQuery(): Builder
