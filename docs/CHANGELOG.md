@@ -1,5 +1,20 @@
 # Changelog
 
+## v4.2.0
+
+Run `php artisan migrate` when updating: the permissions of the invokable controllers are
+renamed. Before the migration, their routes are open to any logged-in user.
+
+### Changed
+
+- The permission of an invokable controller ends with the HTTP method, one for each:
+  `APPAS_STATS_POST` instead of `APPAS_STATS___INVOKE`, and `APPAS_STATS` for a `GET`. The
+  existing permissions keep their roles. Adapt the code that uses the old names.
+
+### Added
+
+- Documentation of the controllers without a model.
+
 ## v4.1.0
 
 ### Added

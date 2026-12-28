@@ -68,6 +68,7 @@ if (! function_exists('ns_search')) {
 if (! function_exists('ra_to_uid')) {
     /**
      * Permission uid of a route action, e.g. GET api/auth => 'RA_AUTHUSER_SHOW'.
+     * An invokable controller takes the HTTP method as its action: 'APPS_STATS_POST'.
      */
     function ra_to_uid(Route $route, string $ctrl_folder = 'Http\\Controllers'): string
     {
@@ -93,7 +94,9 @@ if (! function_exists('ra_to_uid')) {
             : preg_replace('/[a-z\\\]/', '', $namespace);
 
         $name = Str::replace(
-            ['\\', 'Controller', '@'], ['', '', '_'], Str::afterLast($action, $ctrl_folder)
+            ['\\', 'Controller', '@__invoke', '@'],
+            ['', '', "_{$route->methods[0]}", '_'],
+            Str::afterLast($action, $ctrl_folder)
         );
 
         return Str::upper("{$prefix}{$uri}_{$name}");

@@ -4,6 +4,7 @@
 
 - [Principe](#principe)
 - [Créer un CRUD](#créer-un-crud)
+- [Contrôleur sans modèle](#contrôleur-sans-modèle)
 - [Filtrer, trier, charger](#filtrer-trier-charger)
 - [Authentification](#authentification)
 - [Double authentification](#double-authentification)
@@ -103,6 +104,25 @@ ligne créée lui appartient. Pour lever cette limite sur certaines actions :
 
 ```php
 public static $AUTH_UNLIMITED = ['list', 'show'];
+```
+
+## Contrôleur sans modèle
+
+Un contrôleur qui n'est pas un CRUD, invokable ou non, étend aussi `BaseController`. Il n'a
+besoin ni de modèle ni de repository : `respond()` donne la réponse commune, et
+`dataValidation` trouve le validator par son nom.
+
+```php
+class StatsController extends BaseController
+{
+    public function __invoke(Request $request): JsonResponse
+    {
+        return $this->respond(['year' => $request->integer('year')]);
+    }
+}
+
+Route::post('stats', StatsController::class)
+    ->middleware(['rivet.auth:sanctum', 'dataValidation:Stats']);
 ```
 
 ## Filtrer, trier, charger
@@ -221,6 +241,15 @@ contrôleur et l'action. Sans permission enregistrée, une route `rivet.auth` es
 `rivet:permission:sync` crée une permission par contrôleur pour la lecture, et une par
 action d'écriture. `config/permissions.php` permet d'exclure des routes ou d'ajouter
 des permissions qui ne correspondent pas à une route.
+
+| Route | Permission |
+|---|---|
+| `GET articles` | `APPAA_ARTICLE` |
+| `POST articles`, action `add` | `APPAA_ARTICLE_ADD` |
+| `GET stats`, contrôleur invokable | `APPAS_STATS` |
+| `POST stats`, contrôleur invokable | `APPAS_STATS_POST` |
+
+Une permission d'écriture donne aussi la lecture.
 
 `rivet:user:import` attend un CSV séparé par des points-virgules, avec les colonnes
 `email;name;surname;roleuid;password`.

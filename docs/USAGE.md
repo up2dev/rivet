@@ -4,6 +4,7 @@ English | [Français](USAGE.fr.md)
 
 - [Principle](#principle)
 - [Creating a CRUD](#creating-a-crud)
+- [Controller without a model](#controller-without-a-model)
 - [Filtering, sorting, loading](#filtering-sorting-loading)
 - [Authentication](#authentication)
 - [Two-factor authentication](#two-factor-authentication)
@@ -102,6 +103,25 @@ lift this limit on some actions:
 
 ```php
 public static $AUTH_UNLIMITED = ['list', 'show'];
+```
+
+## Controller without a model
+
+A controller that is not a CRUD, invokable or not, also extends `BaseController`. No
+model or repository is needed: `respond()` gives the common response, and
+`dataValidation` finds the validator by its name.
+
+```php
+class StatsController extends BaseController
+{
+    public function __invoke(Request $request): JsonResponse
+    {
+        return $this->respond(['year' => $request->integer('year')]);
+    }
+}
+
+Route::post('stats', StatsController::class)
+    ->middleware(['rivet.auth:sanctum', 'dataValidation:Stats']);
 ```
 
 ## Filtering, sorting, loading
@@ -218,6 +238,15 @@ to any logged-in user.
 `rivet:permission:sync` creates one permission per controller for reading, and one per
 write action. `config/permissions.php` can exclude routes or add permissions that do not
 match a route.
+
+| Route | Permission |
+|---|---|
+| `GET articles` | `APPAA_ARTICLE` |
+| `POST articles`, action `add` | `APPAA_ARTICLE_ADD` |
+| `GET stats`, invokable controller | `APPAS_STATS` |
+| `POST stats`, invokable controller | `APPAS_STATS_POST` |
+
+A write permission also gives the read access.
 
 `rivet:user:import` expects a CSV separated by semicolons, with the columns
 `email;name;surname;roleuid;password`.
