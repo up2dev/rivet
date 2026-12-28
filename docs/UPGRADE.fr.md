@@ -2,6 +2,17 @@
 
 [English](UPGRADE.md) | Français
 
+## De la 4.x à la 5.0
+
+Deux routes de `/auth/2fa` sont renommées ; les autres ne changent pas.
+
+| 4.x | 5.0 |
+|---|---|
+| `email/enable` | `email/setup` |
+| `email/request-code` | `email/challenge` |
+
+Les deux renvoient maintenant `{ message }` dans `data`. Il n'y a pas de nouvelle migration.
+
 ## De la 4.2 à la 4.3
 
 `?with=` ne charge plus une relation tant que son repository ne l'expose pas. Après la

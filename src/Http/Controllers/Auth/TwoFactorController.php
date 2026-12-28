@@ -6,7 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
-use Rivet\Data\Models\Auth\TwoFactorMethod;
+use Rivet\Contracts\Auth\Factor;
 use Rivet\Data\Models\Auth\User;
 use Rivet\Http\Controllers\BaseController;
 use Rivet\Mail\BaseMail;
@@ -27,67 +27,96 @@ class TwoFactorController extends BaseController
     }
 
     /**
-     * POST /auth/2fa/totp/setup - create an unconfirmed TOTP secret.
+     * POST /auth/2fa/{method}/setup - create an unconfirmed method.
      */
-    public function setup(Request $request): JsonResponse
+    public function setup(string $method, Request $request): JsonResponse
     {
-        return $this->enroll($request, 'totp', function (User $user) {
-            $secret = $this->service->generateSecret();
-            $this->storeMethod($user, 'totp', $secret);
+        $factor = $this->factor($method);
 
-            return [
-                'secret' => $secret,
-                'qr_uri' => $this->service->qrCodeUri($user, $secret),
-            ];
-        });
+        if (is_null($factor) || ! in_array($method, config('two_factor.available_methods'), true)) {
+            return $this->respond(trans('rivet::two_factor.unknown_method'), 404);
+        }
+
+        $user = $this->targetUser($request);
+
+        if (is_null($user)) {
+            return $this->unauthorized();
+        }
+
+        if ($user->hasTwoFactorMethod($method)) {
+            return $this->respond(trans('rivet::two_factor.already_confirmed'), 400);
+        }
+
+        return $this->respond($factor->setup($user->twoFactorMethods()->updateOrCreate(
+            ['method' => $method], ['secret' => null, 'confirmed_at' => null]
+        )));
     }
 
     /**
-     * POST /auth/2fa/totp/confirm
+     * POST /auth/2fa/{method}/confirm - the user's first method also returns
+     * the recovery codes; a forced enrollment completes the login.
      */
-    public function confirmTotp(Request $request): JsonResponse
+    public function confirm(string $method, Request $request): JsonResponse
     {
-        return $this->confirm($request, 'totp', fn (User $user, TwoFactorMethod $method, string $code) => $this->service->verifyTotp($method->secret, $code, $user));
+        $user = $this->targetUser($request);
+
+        if (is_null($user)) {
+            return $this->unauthorized();
+        }
+
+        $pending = $user->twoFactorMethods()
+            ->where('method', $method)->whereNull('confirmed_at')->first();
+
+        if (is_null($pending) || ! $this->factor($method)?->verify($pending, $request->all())) {
+            return $this->invalidCode($request);
+        }
+
+        $pending->update(['confirmed_at' => now()]);
+
+        $codes = $user->twoFactorRecoveryCodes()->exists()
+            ? null
+            : $this->service->generateRecoveryCodes($user);
+
+        if ($request->attributes->get('two_factor_pending_intent') !== 'enroll') {
+            return $this->respond([
+                'message' => trans('rivet::two_factor.confirmed'),
+                'recovery_codes' => $codes,
+            ]);
+        }
+
+        $this->service->invalidatePendingToken(
+            $request->attributes->get('two_factor_pending_token')
+        );
+
+        return $this->respond([
+            ...$this->access_tokens->issue($user, $request),
+            'recovery_codes' => $codes,
+        ]);
     }
 
     /**
-     * POST /auth/2fa/email/enable - create an unconfirmed email method and
-     * send the first code.
+     * POST /auth/2fa/{method}/challenge - to log in or to finish an enrollment.
      */
-    public function enableEmail(Request $request): JsonResponse
-    {
-        return $this->enroll($request, 'email', function (User $user) {
-            $this->storeMethod($user, 'email');
-            $this->sendEmailCode($user);
-
-            return trans('rivet::two_factor.code_sent');
-        });
-    }
-
-    /**
-     * POST /auth/2fa/email/confirm
-     */
-    public function confirmEmail(Request $request): JsonResponse
-    {
-        return $this->confirm($request, 'email', fn (User $user, TwoFactorMethod $method, string $code) => $this->service->verifyEmailCode($user, $code));
-    }
-
-    /**
-     * POST /auth/2fa/email/request-code - send a new code, to log in or to
-     * finish an enrollment.
-     */
-    public function requestEmailCode(Request $request): JsonResponse
+    public function challenge(string $method, Request $request): JsonResponse
     {
         $user = $this->targetUser($request, allow_verify: true);
         $is_login = $request->attributes->get('two_factor_pending_intent') === 'verify';
 
-        if (is_null($user) || ($is_login && ! $user->hasTwoFactorMethod('email'))) {
+        if (is_null($user)) {
             return $this->unauthorized();
         }
 
-        $this->sendEmailCode($user);
+        $enrolled = $user->twoFactorMethods()
+            ->where('method', $method)
+            ->when($is_login, fn ($query) => $query->whereNotNull('confirmed_at'))
+            ->first();
+        $factor = $this->factor($method);
 
-        return $this->respond(trans('rivet::two_factor.code_sent'));
+        if (is_null($enrolled) || is_null($factor)) {
+            return $this->respond(trans('rivet::two_factor.unknown_method'), 404);
+        }
+
+        return $this->respond($factor->challenge($enrolled));
     }
 
     /**
@@ -106,7 +135,7 @@ class TwoFactorController extends BaseController
 
         $method = (string) $request->input('method');
 
-        if (! $this->isValidCode($user, $method, (string) $request->input('code'))) {
+        if (! $this->isValidAnswer($user, $method, $request->all())) {
             return $this->invalidCode($request);
         }
 
@@ -174,94 +203,22 @@ class TwoFactorController extends BaseController
         return $this->respond(trans('rivet::two_factor.disabled'));
     }
 
-    /**
-     * Start the enrollment of a method offered by the project.
-     *
-     * @param  callable(User): mixed  $start  Returns the response body
-     */
-    private function enroll(Request $request, string $method, callable $start): JsonResponse
+    private function factor(string $method): ?Factor
     {
-        if (! in_array($method, config('two_factor.available_methods'), true)) {
-            return $this->respond(trans('rivet::two_factor.unknown_method'), 404);
-        }
+        $class = config('two_factor.factors')[$method] ?? null;
 
-        $user = $this->targetUser($request);
-
-        if (is_null($user)) {
-            return $this->unauthorized();
-        }
-
-        if ($user->hasTwoFactorMethod($method)) {
-            return $this->respond(trans('rivet::two_factor.already_confirmed'), 400);
-        }
-
-        return $this->respond($start($user));
+        return $class ? app($class) : null;
     }
 
-    /**
-     * Confirm a method with a first code. The user's first method also returns
-     * the recovery codes; a forced enrollment completes the login.
-     *
-     * @param  callable(User, TwoFactorMethod, string): bool  $is_valid
-     */
-    private function confirm(Request $request, string $name, callable $is_valid): JsonResponse
-    {
-        $user = $this->targetUser($request);
-
-        if (is_null($user)) {
-            return $this->unauthorized();
-        }
-
-        $method = $user->twoFactorMethods()
-            ->where('method', $name)->whereNull('confirmed_at')->first();
-
-        if (is_null($method) || ! $is_valid($user, $method, (string) $request->input('code'))) {
-            return $this->invalidCode($request);
-        }
-
-        $method->update(['confirmed_at' => now()]);
-
-        $codes = $user->twoFactorRecoveryCodes()->exists()
-            ? null
-            : $this->service->generateRecoveryCodes($user);
-
-        if ($request->attributes->get('two_factor_pending_intent') !== 'enroll') {
-            return $this->respond([
-                'message' => trans('rivet::two_factor.confirmed'),
-                'recovery_codes' => $codes,
-            ]);
-        }
-
-        $this->service->invalidatePendingToken(
-            $request->attributes->get('two_factor_pending_token')
-        );
-
-        return $this->respond([
-            ...$this->access_tokens->issue($user, $request),
-            'recovery_codes' => $codes,
-        ]);
-    }
-
-    private function storeMethod(User $user, string $method, ?string $secret = null): void
-    {
-        $user->twoFactorMethods()->updateOrCreate(
-            ['method' => $method], ['secret' => $secret, 'confirmed_at' => null]
-        );
-    }
-
-    private function isValidCode(User $user, string $method, string $code): bool
+    private function isValidAnswer(User $user, string $method, array $input): bool
     {
         if ($method === 'recovery') {
-            return $this->service->useRecoveryCode($user, $code);
+            return $this->service->useRecoveryCode($user, (string) ($input['code'] ?? ''));
         }
 
         $confirmed = $user->confirmedTwoFactorMethods()->firstWhere('method', $method);
 
-        return match ($confirmed?->method) {
-            'totp' => $this->service->verifyTotp($confirmed->secret, $code, $user),
-            'email' => $this->service->verifyEmailCode($user, $code),
-            default => false,
-        };
+        return $confirmed && $this->factor($method)?->verify($confirmed, $input);
     }
 
     /**
@@ -287,28 +244,13 @@ class TwoFactorController extends BaseController
             : null;
     }
 
-    private function sendEmailCode(User $user): void
-    {
-        $code = $this->service->generateEmailCode();
-        $this->service->storeEmailCode($user, $code);
-
-        $this->sendMail($user, 'two_factor_code', ['code' => $code]);
-    }
-
     private function sendRecoveryUsedAlert(User $user): void
     {
-        $this->sendMail($user, 'two_factor_recovery_used', [
+        Mail::send(new BaseMail('rivet::emails.auth.two_factor_recovery_used', [
             'remaining' => $user->twoFactorRecoveryCodes()->count(),
-        ]);
-    }
-
-    private function sendMail(User $user, string $template, array $data): void
-    {
-        Mail::send(new BaseMail("rivet::emails.auth.{$template}", [
-            ...$data,
             'user' => $user,
             'to_addresses' => [['email' => $user->email, 'name' => $user->login]],
-            'subject' => trans("rivet::mail.subject_{$template}"),
+            'subject' => trans('rivet::mail.subject_two_factor_recovery_used'),
         ]));
     }
 

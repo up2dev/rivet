@@ -40,12 +40,10 @@ Route::prefix('auth')->group(function () {
     Route::prefix('2fa')->controller(TwoFactorController::class)->group(function () {
         // Also reachable during a login, with a pending token.
         Route::middleware(['resolvePendingTwoFactor', 'throttle:rivet.2fa'])->group(function () {
-            Route::post('totp/setup', 'setup');
-            Route::post('totp/confirm', 'confirmTotp');
-            Route::post('email/enable', 'enableEmail');
-            Route::post('email/confirm', 'confirmEmail');
-            Route::post('email/request-code', 'requestEmailCode');
             Route::post('verify', 'verify');
+            Route::post('{method}/setup', 'setup');
+            Route::post('{method}/confirm', 'confirm');
+            Route::post('{method}/challenge', 'challenge');
         });
 
         Route::middleware(['rivet.auth:sanctum', 'throttle:rivet.2fa'])->group(function () {

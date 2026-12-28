@@ -1,5 +1,8 @@
 <?php
 
+use Rivet\Services\TwoFactor\EmailFactor;
+use Rivet\Services\TwoFactor\TotpFactor;
+
 return [
     // Without it, a valid password is enough to log in.
     'enabled' => env('TWO_FACTOR_ENABLED', true),
@@ -10,7 +13,13 @@ return [
     // Public URL of a square PNG, for the authenticator apps that support it.
     'logo' => env('BRAND_LOGO'),
 
-    // Methods offered to the users: totp, email.
+    // The class of each method.
+    'factors' => [
+        'totp' => TotpFactor::class,
+        'email' => EmailFactor::class,
+    ],
+
+    // Methods offered to the users, among the factors.
     'available_methods' => array_filter(explode(
         ',', (string) env('TWO_FACTOR_AVAILABLE_METHODS', 'totp,email')
     )),

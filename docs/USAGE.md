@@ -214,11 +214,9 @@ At login, after the password:
 | Route | Purpose | Access |
 |---|---|---|
 | `POST /auth/2fa/verify` | Completes the login (`method`, `code`) | `verify` token |
-| `POST /auth/2fa/email/request-code` | Sends a new code | logged in, `verify` or `enroll` |
-| `POST /auth/2fa/totp/setup` | Returns `secret` and `qr_uri` | logged in or `enroll` |
-| `POST /auth/2fa/totp/confirm` | Confirms with a `code` | logged in or `enroll` |
-| `POST /auth/2fa/email/enable` | Sends a first code | logged in or `enroll` |
-| `POST /auth/2fa/email/confirm` | Confirms with a `code` | logged in or `enroll` |
+| `POST /auth/2fa/{method}/setup` | Starts the enrollment: `secret` and `qr_uri` (totp), code sent (email) | logged in or `enroll` |
+| `POST /auth/2fa/{method}/confirm` | Confirms with a `code` | logged in or `enroll` |
+| `POST /auth/2fa/{method}/challenge` | Sends a new code (email) | logged in, `verify` or `enroll` |
 | `GET /auth/2fa/methods` | `available`, `enabled`, `recovery_codes_remaining` | logged in |
 | `POST /auth/2fa/recovery-codes` | Replaces the recovery codes (`password`) | logged in |
 | `DELETE /auth/2fa/{method}` | Removes a method | logged in |
@@ -229,6 +227,9 @@ completes the login.
 **Recovery codes.** Confirming the first method returns `recovery_codes`: this is the
 only time they are readable. Each one is used once, with `verify` and
 `method: "recovery"`, and the user is warned by email.
+
+**Another method.** Implement `Rivet\Contracts\Auth\Factor`, then declare the class in
+`two_factor.factors` and its name in `TWO_FACTOR_AVAILABLE_METHODS`. The routes do not change.
 
 **Last resort.** `php artisan rivet:2fa:reset {login}`, after checking the identity of
 the user.

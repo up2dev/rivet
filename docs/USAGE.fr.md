@@ -217,11 +217,9 @@ et renseigner `USER_MODEL`.
 | Route | Rôle | Accès |
 |---|---|---|
 | `POST /auth/2fa/verify` | Termine la connexion (`method`, `code`) | jeton `verify` |
-| `POST /auth/2fa/email/request-code` | Envoie un nouveau code | connecté, `verify` ou `enroll` |
-| `POST /auth/2fa/totp/setup` | Renvoie `secret` et `qr_uri` | connecté ou `enroll` |
-| `POST /auth/2fa/totp/confirm` | Confirme avec un `code` | connecté ou `enroll` |
-| `POST /auth/2fa/email/enable` | Envoie un premier code | connecté ou `enroll` |
-| `POST /auth/2fa/email/confirm` | Confirme avec un `code` | connecté ou `enroll` |
+| `POST /auth/2fa/{method}/setup` | Démarre l'enrôlement : `secret` et `qr_uri` (totp), code envoyé (email) | connecté ou `enroll` |
+| `POST /auth/2fa/{method}/confirm` | Confirme avec un `code` | connecté ou `enroll` |
+| `POST /auth/2fa/{method}/challenge` | Envoie un nouveau code (email) | connecté, `verify` ou `enroll` |
 | `GET /auth/2fa/methods` | `available`, `enabled`, `recovery_codes_remaining` | connecté |
 | `POST /auth/2fa/recovery-codes` | Remplace les codes de secours (`password`) | connecté |
 | `DELETE /auth/2fa/{method}` | Retire une méthode | connecté |
@@ -232,6 +230,9 @@ Le `pending_token` s'envoie dans le corps. Confirmer une méthode avec un jeton
 **Codes de secours.** La confirmation de la première méthode renvoie
 `recovery_codes` : c'est la seule fois où ils sont lisibles. Ils s'utilisent une fois
 chacun avec `verify` et `method: "recovery"`, et l'utilisateur en est averti par email.
+
+**Autre méthode.** Implémenter `Rivet\Contracts\Auth\Factor`, puis déclarer la classe dans
+`two_factor.factors` et son nom dans `TWO_FACTOR_AVAILABLE_METHODS`. Les routes ne changent pas.
 
 **Dernier recours.** `php artisan rivet:2fa:reset {login}`, après avoir vérifié
 l'identité de l'utilisateur.

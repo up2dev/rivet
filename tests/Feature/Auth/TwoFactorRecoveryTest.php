@@ -74,11 +74,26 @@ class TwoFactorRecoveryTest extends TestCase
         $user = $this->createUser();
         $this->confirm($user, 'email');
 
-        $this->postJson('/api/auth/2fa/email/request-code', [
+        $this->postJson('/api/auth/2fa/email/challenge', [
             'pending_token' => $this->login()['pending_token'],
         ])->assertStatus(200);
 
         Mail::assertSent(BaseMail::class);
+    }
+
+    public function test_a_challenge_needs_a_method_of_the_user(): void
+    {
+        Mail::fake();
+
+        $user = $this->createUser();
+        $this->confirm($user);
+        $user->twoFactorMethods()->create(['method' => 'email']);
+
+        $this->postJson('/api/auth/2fa/email/challenge', [
+            'pending_token' => $this->login()['pending_token'],
+        ])->assertStatus(404);
+
+        Mail::assertNothingSent();
     }
 
     /**
@@ -105,7 +120,7 @@ class TwoFactorRecoveryTest extends TestCase
         Mail::fake();
 
         $this->withHeader('Authorization', "Bearer {$bearer}")
-            ->postJson('/api/auth/2fa/email/enable');
+            ->postJson('/api/auth/2fa/email/setup');
 
         $code = (string) Mail::sent(BaseMail::class)->last()->viewData['code'];
 

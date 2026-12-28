@@ -1,5 +1,16 @@
 # Changelog
 
+## v5.0.0
+
+### Changed
+
+- **Breaking:** the two-factor routes are the same for every method:
+  `/auth/2fa/{method}/setup`, `/confirm` and `/challenge`. See the upgrade notes.
+
+### Added
+
+- `two_factor.factors`: a project can add its own two-factor method.
+
 ## v4.3.3
 
 ### Security

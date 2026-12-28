@@ -397,7 +397,7 @@ class TwoFactorTest extends TestCase
         $user = $this->createUser();
 
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/auth/2fa/email/enable')->assertStatus(200);
+            ->postJson('/api/auth/2fa/email/setup')->assertStatus(200);
 
         Mail::assertSent(BaseMail::class);
 

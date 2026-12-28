@@ -63,7 +63,7 @@ class TwoFactorHardeningTest extends TestCase
         $user = $this->createUser();
 
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/auth/2fa/email/enable')->assertStatus(200);
+            ->postJson('/api/auth/2fa/email/setup')->assertStatus(200);
 
         $code = (string) Mail::sent(BaseMail::class)->last()->viewData['code'];
         $cached = Cache::get("two_factor_email_code:{$user->id}");
@@ -264,7 +264,7 @@ class TwoFactorHardeningTest extends TestCase
         $stolen = $this->pendingToken();
         $this->confirmTotp($user);
 
-        $this->postJson('/api/auth/2fa/email/enable', ['pending_token' => $stolen])->assertStatus(401);
+        $this->postJson('/api/auth/2fa/email/setup', ['pending_token' => $stolen])->assertStatus(401);
     }
 
     public function test_a_new_password_ends_the_logins_in_progress(): void
