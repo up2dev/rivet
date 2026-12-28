@@ -140,7 +140,7 @@ abstract class CRUD
         $is_saved = $this->register($fields);
 
         if ($is_saved) {
-            $this->model->loadMissing($this->relationsToLoad($this->model));
+            $this->loadRelations($this->model);
         }
 
         return $is_saved;
@@ -371,6 +371,14 @@ abstract class CRUD
     protected function exposedRelations(): array
     {
         return [];
+    }
+
+    /**
+     * Load the requested relations on a model read outside of the repository.
+     */
+    public function loadRelations(Model $model): Model
+    {
+        return $model->loadMissing($this->relationsToLoad($model));
     }
 
     /**

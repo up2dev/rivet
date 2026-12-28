@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.3.3
+
+### Security
+
+- The login, two-factor and refresh responses ignored `exposedRelations()`: any user could
+  read the login and email of the users sharing their role with
+  `POST /auth/login?with=roles.users`.
+
 ## v4.3.2
 
 ### Fixed

@@ -6,13 +6,15 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Rivet\Data\Models\Auth\User;
-use Rivet\Data\QueryContext;
+use Rivet\Data\Repositories\Auth\UserRepository;
 
 /**
  * Issues every Sanctum token: login, two-factor and refresh.
  */
 class AccessTokenService
 {
+    public function __construct(private readonly UserRepository $users) {}
+
     /**
      * Issue a token and return the login response body.
      *
@@ -33,7 +35,7 @@ class AccessTokenService
             'token' => $token->plainTextToken,
             'token_type' => 'bearer',
             'expires_at' => $token->accessToken->expires_at?->format('Y-m-d\TH:i:s.u\Z'),
-            'user' => $user->loadMissing(QueryContext::current()->relationsFor($user)),
+            'user' => $this->users->loadRelations($user),
         ];
     }
 

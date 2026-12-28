@@ -2,10 +2,6 @@
 
 namespace Rivet\Data;
 
-use Illuminate\Database\Eloquent\Model;
-use Rivet\Exceptions\InvalidQueryFilterException;
-use Rivet\Support\ModelRelations;
-
 /**
  * Filters, sort and relations asked by the current request, parsed by
  * QueryStringToConfig and read by the repositories.
@@ -39,23 +35,5 @@ class QueryContext
             : null;
 
         return $context ?? new self;
-    }
-
-    /**
-     * The relations to load on a model.
-     *
-     * @return string[]
-     *
-     * @throws InvalidQueryFilterException If a name is not a relation of the model
-     */
-    public function relationsFor(Model $model): array
-    {
-        foreach ($this->relations as $relation) {
-            if (! ModelRelations::pathExists($model, $relation)) {
-                throw InvalidQueryFilterException::unknownRelation($relation);
-            }
-        }
-
-        return $this->relations;
     }
 }
