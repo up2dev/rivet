@@ -13,6 +13,8 @@
 
 - `exposedRelations()` on the repositories. The auth repositories expose the minimum
   (`User`: `roles`, `roles.permissions`; `Role`: `permissions`).
+- `rivet:make:crud` scaffolds `exposedRelations()`, empty, with the table's detected
+  relations listed in a comment as a hint.
 
 ### Security
 

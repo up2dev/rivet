@@ -59,7 +59,11 @@ class MakeCrudCommand extends Command
             'model' => $model, 'table' => $table, ...$this->describeModel($table, $columns, $relations),
         ]);
         $this->write('repository', "app/Data/Repositories/{$model}Repository.php", [
-            'model' => $model, 'filters' => $this->export($this->findFilters($columns, $relations)),
+            'model' => $model,
+            'filters' => $this->export($this->findFilters($columns, $relations)),
+            'exposedRelationsHint' => $relations
+                ? ' Detected here: '.implode(', ', array_keys($relations)).'.'
+                : '',
         ]);
         $this->write('controller', "app/Http/Controllers/{$model}Controller.php", ['model' => $model]);
         $this->write('validator', "app/Data/Validators/{$model}Validator.php", [

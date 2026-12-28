@@ -10,4 +10,13 @@ class {{ model }}Repository extends CRUD
      * Keys usable in ?filters=. Remove those the API should not expose.
      */
     protected $filters = {{ filters }};
+
+    /**
+     * Relations loadable through ?with=. Empty by default: list only the ones
+     * the front needs, a forgotten relation then stays closed.{{ exposedRelationsHint }}
+     */
+    protected function exposedRelations(): array
+    {
+        return [];
+    }
 }
